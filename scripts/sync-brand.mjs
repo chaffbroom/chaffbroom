@@ -154,7 +154,7 @@ function packageJson(p) {
       description: `${p.productName}: ${p.description}`,
       license: p.license,
       author: S.author,
-      bin: { [p.cliName]: "./dist/cli.js" },
+      bin: { [p.cliName]: "dist/cli.js" },
     });
     return JSON.stringify(pkg, null, 2) + "\n";
   };
@@ -170,7 +170,7 @@ function cliPackageJson(s) {
     author: S.author,
     homepage: `https://github.com/${S.githubOrg}/${S.githubRepo}#readme`,
     repository: { type: "git", url: `git+https://github.com/${S.githubOrg}/${S.githubRepo}.git`, directory: P.dir },
-    bin: { [P.binName]: "./dist/chaffbroom.js" },
+    bin: { [P.binName]: "dist/chaffbroom.js" },
   });
   return JSON.stringify(pkg, null, 2) + "\n";
 }

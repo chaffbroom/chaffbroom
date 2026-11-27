@@ -17,7 +17,7 @@
     }
   },
   "bin": {
-    "tollbook": "./dist/cli.js"
+    "tollbook": "dist/cli.js"
   },
   "files": [
     "lib",

@@ -17,7 +17,7 @@
     }
   },
   "bin": {
-    "winnow": "./dist/cli.js"
+    "winnow": "dist/cli.js"
   },
   "files": [
     "lib",

@@ -59,7 +59,7 @@ describe('brand.json is the one brand source', () => {
       expect(p.version, 'one version for the whole suite').toBe(P.version);
     }
     const pkg = JSON.parse(readFileSync(join(ROOT, 'cli', 'package.json'), 'utf8'));
-    expect(pkg).toMatchObject({ name: P.npmName, version: P.version, license: 'FSL-1.1-ALv2', bin: { [P.binName]: './dist/chaffbroom.js' } });
+    expect(pkg).toMatchObject({ name: P.npmName, version: P.version, license: 'FSL-1.1-ALv2', bin: { [P.binName]: 'dist/chaffbroom.js' } });
     expect(JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version).toBe(P.version);
     const dir = join(ROOT, 'cli', 'templates');
     for (const f of readdirSync(dir)) {
@@ -79,7 +79,7 @@ describe('brand.json is the one brand source', () => {
     const action = parse(readFileSync(join(ROOT, p.dir, 'action.yml'), 'utf8')) as Record<string, unknown>;
     expect(action).toMatchObject({ name: p.productName, description: p.description, author: S.author });
     const pkg = JSON.parse(readFileSync(join(ROOT, p.dir, 'package.json'), 'utf8'));
-    expect(pkg).toMatchObject({ name: p.npmName, version: p.version, license: 'FSL-1.1-ALv2', author: S.author, bin: { [p.cliName]: './dist/cli.js' } });
+    expect(pkg).toMatchObject({ name: p.npmName, version: p.version, license: 'FSL-1.1-ALv2', author: S.author, bin: { [p.cliName]: 'dist/cli.js' } });
     expect(p.license).toBe('FSL-1.1-ALv2');
     const pointer = readFileSync(join(ROOT, p.dir, 'LICENSE'), 'utf8');
     expect(pointer).toBe(licensePointer(p));

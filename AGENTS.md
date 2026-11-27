@@ -53,5 +53,5 @@ npm run lint:actions   # actionlint on the example workflows
   listed, fail closed when PR state cannot be read, escape untrusted text (`src/markdown.ts`),
   and keep log lines on one line.
 - Prompts in `prompts/` may only use flags the CLI has: `test/prompts.test.ts` checks them.
-- Do not add Claude Code plugins or plugin manifests: the tools work from any agent through the CLIs.
+- Keep the tools agent-neutral: no agent-specific plugins or manifests. Any agent uses them through the CLIs.
 - Commit subjects: one line, lowercase.

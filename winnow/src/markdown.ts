@@ -1,11 +1,11 @@
-// COPIED from mainfast/packages/shared/src/markdown.ts (28 Oct 2026). Suites never import each other;
+// Copied from Mainfast (same rights holder, LICENSES.md). Suites never import each other;
 // winnow/src/markdown.ts and tollbook/src/markdown.ts must stay identical (test/shared-copies.test.ts).
 //
 // Escaping for text we did not write (file paths, migration and revision names, branch names,
 // PR titles, commit subjects, check names and summaries from other apps, PR-description quotes)
 // before it goes into a PR comment, a check-run summary or a job summary, which GitHub renders as
 // Markdown with some HTML. Every untrusted value goes through one of these; nothing untrusted is
-// interpolated raw. Shared by every Mainfast check (first written for Evidence, commit cc1037a).
+// interpolated raw.
 //
 // - `mdText`: HTML-encodes & < > (so `<!--` / `-->` can never open or close an HTML comment, hide
 //   the rest of the comment, or forge a sticky-comment marker), backslash-escapes the Markdown

@@ -3,8 +3,7 @@
 Finds and deletes orphaned preview environments across Neon, Supabase, Vercel, Fly.io, Railway
 and Cloudflare, based on the state of the pull request each one belongs to and its age.
 Library, CLI and GitHub Action. **Free & source available** under FSL-1.1-ALv2 ([LICENSE](../LICENSE)):
-no key, no plan gate. Names come from the suite `brand.json` (generated into `src/brand.ts`).
-Use it from your coding agent: [`prompts/winnow.md`](../prompts/winnow.md).
+no key, no plan gate. Use it from your coding agent: [`prompts/winnow.md`](../prompts/winnow.md).
 
 What you pay, to others and not to us: the GitHub Actions minutes of the sweep job (free on
 public repositories, billed by GitHub on private ones). Winnow calls each provider's API with
@@ -18,15 +17,15 @@ your token; none of the listed providers charges for those calls.
 | `pr-closed` | Mapped PR is closed without merge (after `grace_after_close`) | yes |
 | `pr-missing` | An explicit PR **number** was looked up (`GET /repos/{o}/{r}/pulls/{n}`) and GitHub answered 404, **and** repo access with this token was verified first in the run (`GET /repos/{o}/{r}` returned 200) | yes |
 | `ttl-expired` | Older than the provider's `ttl` | yes, **except** when the PR is still open (or its state is unknown): then only with `reap_open: true` |
-| `no-pr-mapping` | No PR number or branch could be found, **or** a branch has no PR on GitHub (a miss is not proof: fork PRs, a token without repo access, search limits, API errors) | only with `reap_unmapped: true`; TTL does not delete it unless `reap_open: true` or `reap_unmapped: true` |
+| `no-pr-mapping` | No PR number or branch could be found, **or** a branch has no PR on GitHub (a miss is not proof: fork PRs, a token without repo access, search limits, API errors) | with `reap_unmapped: true`. Past its TTL: yes if no PR number or branch was found at all; a branch with no PR only with `reap_open: true` or `reap_unmapped: true` |
 
-**TTL and open PRs** (owner decision, 28 Oct 2026): a TTL never deletes a preview whose PR is
+**TTL and open PRs:** a TTL never deletes a preview whose PR is
 open. Such a preview is listed with `ttl-expired` and the note `PR #N is open; TTL does not
 delete open-PR previews (set reap_open: true)`. The same holds when the preview maps to a PR
 but GitHub could not be asked (no `github.repo`): the PR may be open, so it is kept. Set
 `reap_open: true` (in `defaults:` or per provider), pass `--reap-open`, or set the Action input
 `reap-open: true` to let TTL delete them. The merged / closed / missing-PR rules are unchanged
-and ignore `reap_open`. A preview with no PR mapping at all is still reaped by TTL as before.
+and ignore `reap_open`. A preview with no PR mapping at all is still deleted by its TTL.
 
 Protected resources are never touched: Neon default/primary/protected branches, Supabase default
 and persistent branches, Vercel production/custom-environment deployments, Railway `production`,
@@ -60,7 +59,7 @@ name with `branch_pattern`), looked up with `GET /repos/{o}/{r}/pulls?head=owner
 - `plan` is the default; `apply` needs `--yes`; `--max-deletes` caps a run; protected resources
   are never listed as deletable; Cloudflare Workers versions are never deleted.
 - **Untrusted text is escaped.** Resource names, branches and provider error text go through
-  `src/markdown.ts` (copied from Mainfast) in the job summary: no HTML, no Markdown, no
+  `src/markdown.ts` in the job summary: no HTML, no Markdown, no
   `@mentions`, no extra table cells. The text log keeps each row on one line, so a hostile name
   cannot start a line with a `::workflow-command::`.
 
@@ -92,9 +91,9 @@ Notes:
   branch alias.
 - **Cloudflare Workers**: Cloudflare documents no API to delete a Worker version or a version
   alias (it keeps the newest 1000 aliases). Versions are listed with their reasons but marked
-  `report-only`; `apply` never calls delete. Kept on purpose (owner decision, 28 Oct 2026): the
-report still shows which versions are stale, and a delete is a one-line change if Cloudflare
-ever documents one. PR mapping reads the `workers/tag` annotation set by
+  `report-only`; `apply` never calls delete. They stay in the report on purpose: it still shows
+  which versions are stale, and a delete is a one-line change if Cloudflare ever documents one.
+  PR mapping reads the `workers/tag` annotation set by
   `wrangler versions upload --tag pr-123` (annotations are not on the list reference page, so this
   is best-effort).
 
@@ -112,12 +111,12 @@ Tokens come from the environment: `GITHUB_TOKEN`, `NEON_API_KEY`, `SUPABASE_ACCE
 `npx chaffbroom winnow <command>` (the npm package `chaffbroom`, Node 20+), or
 `node dist/cli.js <command>` from a clone.
 
-```
-winnow plan                       # default: list orphans, change nothing
-winnow plan --show-kept -f json  # everything, machine-readable
-winnow apply --yes                # delete what plan marked "delete"
-winnow apply --yes --pr 123       # only this PR's previews (skips the close grace)
-winnow plan --fail-on-orphans     # exit 1 if anything is deletable
+```sh
+npx chaffbroom winnow plan                      # list orphans, change nothing
+npx chaffbroom winnow plan --show-kept -f json  # everything, machine-readable
+npx chaffbroom winnow apply --yes               # delete what plan marked "delete"
+npx chaffbroom winnow apply --yes --pr 123      # only this PR's previews (skips the close grace)
+npx chaffbroom winnow plan --fail-on-orphans    # exit 1 if anything is deletable
 ```
 
 Exit codes: 0 ok, 1 provider/delete errors (or orphans with `--fail-on-orphans`), 2 usage or config error.

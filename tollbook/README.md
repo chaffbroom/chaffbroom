@@ -2,8 +2,8 @@
 
 What GitHub Actions costs per pull request, including reruns and cancelled runs. It posts a
 sticky PR comment, writes a weekly repo summary (top 5 most expensive workflows, rerun waste in
-$), and can fail a PR that goes over a budget. Library, CLI and GitHub Action. Names come from
-the suite `brand.json` (generated into `src/brand.ts`). Use it from your coding agent:
+$), and can fail a PR that goes over a budget. Library, CLI and GitHub Action. Use it from your
+coding agent:
 [`prompts/tollbook.md`](../prompts/tollbook.md).
 
 ## Free and Enterprise
@@ -11,10 +11,9 @@ the suite `brand.json` (generated into `src/brand.ts`). Use it from your coding 
 - **Free & source available** under FSL-1.1-ALv2 ([LICENSE](../LICENSE)): the PR comment, the budget
   gate and the per-repo weekly summary, with no key and no plan gate. They run on your runner
   with your token and send nothing anywhere.
-- **Enterprise:** support, and the **org-wide** weekly report across repositories. The org
-  report is Enterprise and not available yet: it needs a hosted side, which is not built.
-  Nothing in this tool calls it or needs a key. Monthly subscription, priced per
-  organization. Contact: chaffbroom@sivakoza.ai
+- **Enterprise:** support, and later a hosted **org-wide** weekly report across repositories.
+  That report is not available yet. Nothing in this tool calls it or needs a key. Monthly
+  subscription, priced per organization. Contact: chaffbroom@sivakoza.ai
 - Design note for the org report, including exactly what would leave the customer (aggregate
   counts and costs per repo/workflow; never logs): [`docs/org-report.md`](docs/org-report.md).
 
@@ -93,13 +92,13 @@ See [`examples/.tollbook.yml`](examples/.tollbook.yml): `budget_usd`, `runner_ma
 `npx chaffbroom tollbook <command>` (the npm package `chaffbroom`, Node 20+), or
 `node dist/cli.js <command>` from a clone.
 
-```
-tollbook pr --pr 123                 # text summary
-tollbook pr --pr 123 --comment       # create/update the sticky comment
-tollbook pr --pr 123 --budget 5      # exit 1 if over $5
-tollbook weekly --top 5 --issue      # weekly summary, optionally as an issue
-tollbook billing --org my-org        # GitHub's per-repo Actions spend this month
-tollbook prices                      # the price table, with its source and date
+```sh
+npx chaffbroom tollbook pr --pr 123             # text summary
+npx chaffbroom tollbook pr --pr 123 --comment   # create or update the sticky comment
+npx chaffbroom tollbook pr --pr 123 --budget 5  # exit 1 if over $5
+npx chaffbroom tollbook weekly --top 5 --issue  # weekly summary, also as an issue
+npx chaffbroom tollbook billing --org my-org    # GitHub's per-repo Actions spend this month
+npx chaffbroom tollbook prices                  # the price table, with its source and date
 ```
 
 `--repo` defaults to `$GITHUB_REPOSITORY`. `--pr` defaults to the PR in `$GITHUB_EVENT_PATH`
@@ -118,7 +117,7 @@ fails (a fork PR's read-only token), it is a warning: the budget gate still deci
 code.
 
 Workflow names, job names, runner labels and anything quoting them come from whoever can push
-a workflow file, so they are escaped (`src/markdown.ts`, copied from Mainfast) in the comment,
+a workflow file, so they are escaped (`src/markdown.ts`) in the comment,
 the job summary and the weekly issue: no HTML, no Markdown, no `@mentions`, no forged marker,
 no extra table cells. Log lines are kept to one line, so a name cannot start a
 `::workflow-command::`.
@@ -157,7 +156,7 @@ By hand:
 - [`examples/workflows/tollbook-weekly.yml`](examples/workflows/tollbook-weekly.yml): Monday summary
   to the job summary and, optionally, an issue (`issues: write`).
 
-Inputs added on 28 Oct: `comment-author`, `net`. Outputs: `cost-usd`, `waste-usd`, `net-usd`,
+Inputs include `comment-author` and `net` (see `action.yml`). Outputs: `cost-usd`, `waste-usd`, `net-usd`,
 `over-budget`, `issue-url`. Bundled entry `dist/index.js`, `node24`.
 
 ## Develop

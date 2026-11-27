@@ -2,7 +2,7 @@
 
 Status: design only, **not available yet**. Plan: **Enterprise** (a monthly subscription,
 priced per organization, by agreement; the subscription issues the license key the hosted side
-checks). Needs a hosted side, which does not exist. To ask about it:
+checks). Needs a hosted side, which does not exist.
 Contact: chaffbroom@sivakoza.ai
 
 Everything else in Chaffbroom Tollbook (the PR comment, the budget gate
@@ -100,8 +100,8 @@ org deletes everything at once.
 
 ## Open questions (before building)
 
-- Hosted origin and auth for the report page (arc-style email code + passkey, like the other
-  private tools), and whether the report is email-only at first.
+- Hosted origin and sign-in for the report page (an email code and a passkey), and whether the
+  report is email-only at first.
 - Billing: the Enterprise subscription (set up by hand after a call, invoiced through Polar);
   what happens when it lapses (stop accepting pushes; keep data for 30 days).
 - Whether one org key per org is enough or keys should be per repo (revocation granularity).

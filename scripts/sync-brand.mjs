@@ -6,7 +6,7 @@
 //   <product>/LICENSE                     a one-line pointer to the root LICENSE (FSL-1.1-ALv2)
 //   cli/src/brand.ts                      the GENERATED BRAND block of the npm package (brand.json `cli`)
 //   cli/templates/*.yml                   the `uses:` refs of the workflows `chaffbroom init` writes
-//   cli/package.json                      name, version, description, license, author, bin, repository
+//   cli/package.json                      name, version, description, license, author, homepage, bin, repository, bugs
 // (products and their directories come from brand.json `products`)
 // Each product stays standalone (no import outside its own directory): brand.ts carries the
 // values, this script keeps them equal to brand.json.
@@ -168,8 +168,9 @@ function cliPackageJson(s) {
     description: P.description,
     license: P.license,
     author: S.author,
-    homepage: `https://github.com/${S.githubOrg}/${S.githubRepo}#readme`,
+    homepage: S.website,
     repository: { type: "git", url: `git+https://github.com/${S.githubOrg}/${S.githubRepo}.git`, directory: P.dir },
+    bugs: { url: `https://github.com/${S.githubOrg}/${S.githubRepo}/issues` },
     bin: { [P.binName]: "dist/chaffbroom.js" },
   });
   return JSON.stringify(pkg, null, 2) + "\n";

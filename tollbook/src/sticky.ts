@@ -1,6 +1,5 @@
-// COPIED from mainfast/packages/shared/src/github.ts (findSticky, resolveCommentAuthor,
-// DEFAULT_COMMENT_AUTHOR; 28 Oct 2026), adapted to this package's GitHub client. Suites never
-// import each other.
+// Copied from Mainfast (same rights holder, LICENSES.md): findSticky, resolveCommentAuthor and
+// DEFAULT_COMMENT_AUTHOR, adapted to this package's GitHub client. Suites never import each other.
 import type { GitHub } from './github.js';
 
 /** Who posts when the token cannot say (`GITHUB_TOKEN` in Actions cannot read `GET /user`). */

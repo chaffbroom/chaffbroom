@@ -1,4 +1,4 @@
-// Owner decisions of 28 Oct 2026 and the deletion-safety rules:
+// The deletion-safety rules:
 // - TTL never deletes an open PR's preview unless reap_open (config, --reap-open, reap-open input);
 // - a missing token for one provider is a per-provider error, the rest still run, exit 1;
 // - names (branches, deployment URLs, labels) only ever choose a PR; the resource deleted is the

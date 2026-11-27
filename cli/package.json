@@ -1,10 +1,10 @@
 {
   "name": "chaffbroom",
   "version": "0.3.0",
-  "description": "Chaffbroom Winnow and Chaffbroom Tollbook from one command: init writes the GitHub workflows, winnow and tollbook run the CLIs.",
+  "description": "Delete orphaned preview environments (Chaffbroom Winnow) and see what GitHub Actions costs per pull request (Chaffbroom Tollbook). init writes the GitHub workflows.",
   "license": "FSL-1.1-ALv2",
   "author": "Chaffbroom authors",
-  "homepage": "https://github.com/chaffbroom/chaffbroom#readme",
+  "homepage": "https://chaffbroom.dev",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/chaffbroom/chaffbroom.git",
@@ -39,5 +39,8 @@
     "build": "node build.mjs",
     "check:bundle": "node build.mjs --check",
     "prepack": "node scripts/prepack.mjs"
+  },
+  "bugs": {
+    "url": "https://github.com/chaffbroom/chaffbroom/issues"
   }
 }

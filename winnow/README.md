@@ -2,7 +2,7 @@
 
 Finds and deletes orphaned preview environments across Neon, Supabase, Vercel, Fly.io, Railway
 and Cloudflare, based on the state of the pull request each one belongs to and its age.
-Library, CLI and GitHub Action. **Free & open source** under FSL-1.1-ALv2 ([LICENSE](../LICENSE)):
+Library, CLI and GitHub Action. **Free & source available** under FSL-1.1-ALv2 ([LICENSE](../LICENSE)):
 no key, no plan gate. Names come from the suite `brand.json` (generated into `src/brand.ts`).
 Use it from your coding agent: [`prompts/winnow.md`](../prompts/winnow.md).
 
@@ -109,6 +109,9 @@ Tokens come from the environment: `GITHUB_TOKEN`, `NEON_API_KEY`, `SUPABASE_ACCE
 
 ## CLI
 
+`npx chaffbroom winnow <command>` (the npm package `chaffbroom`, Node 20+), or
+`node dist/cli.js <command>` from a clone.
+
 ```
 winnow plan                       # default: list orphans, change nothing
 winnow plan --show-kept -f json  # everything, machine-readable
@@ -126,6 +129,12 @@ missing `project_id`) stop the run with exit 2. `--max-deletes N` caps a run.
 
 ## GitHub Action
 
+```yaml
+- uses: chaffbroom/winnow@v0   # the GitHub Marketplace repo
+```
+
+`uses: chaffbroom/chaffbroom/winnow@v0` (this folder of the source repo) runs the same code.
+`npx chaffbroom init` writes a workflow that starts in plan mode. By hand:
 [`examples/workflows/winnow.yml`](examples/workflows/winnow.yml): nightly scheduled sweep
 (`apply`), plus a `pull_request: closed` job that reaps only that PR's previews. The job summary
 always gets the markdown table; outputs are `orphans`, `to-delete`, `deleted`, `failed`,
@@ -135,8 +144,15 @@ on 2026-09-23).
 
 ## Library
 
+The library is not published to npm. Build it from a clone of this repository and import it by path:
+
+```sh
+git clone --depth 1 https://github.com/chaffbroom/chaffbroom .chaffbroom
+cd .chaffbroom && npm ci && npm run build:lib -w winnow
+```
+
 ```ts
-import { loadConfig, plan, apply, render } from '@chaffbroom/winnow';
+import { loadConfig, plan, apply, render } from './.chaffbroom/winnow/lib/index.js';
 const p = await plan({ config: await loadConfig('.winnow.yml'), fetch });
 console.log(render(p, 'markdown'));
 await apply(p, { yes: true });

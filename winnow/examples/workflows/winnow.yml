@@ -29,7 +29,7 @@ jobs:
       # Nightly + manual: sweep all providers. Scheduled runs delete; manual runs default to plan.
       - name: Sweep
         if: github.event_name != 'pull_request'
-        uses: chaffbroom/chaffbroom/winnow@v0   # brand.json; pin to a release commit SHA in your own workflow
+        uses: chaffbroom/winnow@v0   # brand.json; pin to a release commit SHA in your own workflow
         with:
           mode: ${{ github.event_name == 'schedule' && 'apply' || inputs.mode }}
           yes: ${{ github.event_name == 'schedule' || inputs.mode == 'apply' }}
@@ -45,7 +45,7 @@ jobs:
       # Note: secrets are not passed to pull_request runs from forks.
       - name: Reap this PR
         if: github.event_name == 'pull_request'
-        uses: chaffbroom/chaffbroom/winnow@v0   # brand.json; pin to a release commit SHA in your own workflow
+        uses: chaffbroom/winnow@v0   # brand.json; pin to a release commit SHA in your own workflow
         with:
           mode: apply
           yes: "true"

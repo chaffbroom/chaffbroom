@@ -1,0 +1,5 @@
+{
+  "extends": "../winnow/tsconfig.json",
+  "compilerOptions": { "noEmit": true },
+  "include": ["src", "test", "vitest.config.ts"]
+}

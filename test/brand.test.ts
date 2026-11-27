@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 // @ts-expect-error plain .mjs script without types
 import { brand, brandLiterals, docsUrl, drifted, licensePointer, ROOT, userAgent } from '../scripts/sync-brand.mjs';
+import { BRAND as CLI } from '../cli/src/brand.js';
 import { BRAND as TOLLBOOK } from '../tollbook/src/brand.js';
 import { BRAND as WINNOW } from '../winnow/src/brand.js';
 
@@ -47,6 +48,27 @@ describe('brand.json is the one brand source', () => {
     });
   });
 
+  it('the npm package brand.ts and package.json equal brand.json, and its templates use the Marketplace refs', () => {
+    const P = brand.cli;
+    expect(CLI).toMatchObject({ suite: S.name, bin: P.binName, npmName: P.npmName, version: P.version, repoUrl: `https://github.com/${S.githubOrg}/${S.githubRepo}` });
+    for (const p of [R, C]) {
+      expect(CLI[p.dir as 'winnow' | 'tollbook']).toEqual({ displayName: p.productName, actionRef: p.actionRef, sourceActionRef: p.sourceActionRef, configFile: p.configFile, docsUrl: docsUrl(p) });
+      expect(p.actionRef).toBe(`${p.actionRepo}@v0`);
+      expect(p.actionRepo).toBe(`${S.githubOrg}/${p.dir}`);
+      expect(p.sourceActionRef).toBe(`${S.githubOrg}/${S.githubRepo}/${p.dir}@v0`);
+      expect(p.version, 'one version for the whole suite').toBe(P.version);
+    }
+    const pkg = JSON.parse(readFileSync(join(ROOT, 'cli', 'package.json'), 'utf8'));
+    expect(pkg).toMatchObject({ name: P.npmName, version: P.version, license: 'FSL-1.1-ALv2', bin: { [P.binName]: './dist/chaffbroom.js' } });
+    expect(JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version).toBe(P.version);
+    const dir = join(ROOT, 'cli', 'templates');
+    for (const f of readdirSync(dir)) {
+      const refs = [...readFileSync(join(dir, f), 'utf8').matchAll(/uses: ([\w.-]+\/[\w.-]+(?:\/[\w.-]+)?@\S+)/g)].map((m) => m[1]).filter((r) => !r?.startsWith('actions/'));
+      expect(refs.length, f).toBeGreaterThan(0);
+      for (const ref of refs) expect([R.actionRef, C.actionRef], f).toContain(ref);
+    }
+  });
+
   it('tollbook marker and issue label come from brand.json', () => {
     expect(TOLLBOOK.commentMarker).toBe(C.commentMarker);
     expect(TOLLBOOK.commentMarker).toMatch(/^<!-- [\w:.-]+ -->$/);
@@ -69,7 +91,7 @@ describe('brand.json is the one brand source', () => {
     const dir = join(ROOT, p.dir, 'examples', 'workflows');
     for (const f of readdirSync(dir)) {
       const text = readFileSync(join(dir, f), 'utf8');
-      const refs = [...text.matchAll(/uses: ([\w.-]+\/[\w.-]+\/(?:winnow|tollbook)@\S+)/g)].map((m) => m[1]);
+      const refs = [...text.matchAll(/uses: ([\w.-]+\/(?:[\w.-]+\/)?(?:winnow|tollbook)@\S+)/g)].map((m) => m[1]);
       expect(refs.length, f).toBeGreaterThan(0);
       for (const ref of refs) expect(ref).toBe(p.actionRef);
     }
@@ -97,7 +119,7 @@ describe('brand.json is the one brand source', () => {
 
   it('every manifest declares FSL-1.1-ALv2 and none MIT', () => {
     // site/ is the private Worker: not in the public repo.
-    const manifests = ['package.json', 'winnow/package.json', 'tollbook/package.json', 'site/package.json'].filter((f) => f !== 'site/package.json' || existsSync(join(ROOT, f)));
+    const manifests = ['package.json', 'winnow/package.json', 'tollbook/package.json', 'cli/package.json', 'site/package.json'].filter((f) => f !== 'site/package.json' || existsSync(join(ROOT, f)));
     for (const f of manifests) {
       expect(JSON.parse(readFileSync(join(ROOT, f), 'utf8')).license, f).toBe('FSL-1.1-ALv2');
     }

@@ -4,6 +4,9 @@
 //   <product>/examples/workflows/*.yml    `uses: <org>/<repo>/<product>@vN`
 //   <product>/package.json                name, version, description, license, author, bin
 //   <product>/LICENSE                     a one-line pointer to the root LICENSE (FSL-1.1-ALv2)
+//   cli/src/brand.ts                      the GENERATED BRAND block of the npm package (brand.json `cli`)
+//   cli/templates/*.yml                   the `uses:` refs of the workflows `chaffbroom init` writes
+//   cli/package.json                      name, version, description, license, author, bin, repository
 // (products and their directories come from brand.json `products`)
 // Each product stays standalone (no import outside its own directory): brand.ts carries the
 // values, this script keeps them equal to brand.json.
@@ -20,6 +23,7 @@ export const brand = JSON.parse(readFileSync(join(ROOT, "brand.json"), "utf8"));
 const S = brand.suite;
 const R = brand.products.winnow;
 const C = brand.products.tollbook;
+const P = brand.cli;
 const q = (s) => JSON.stringify(s); // a JSON string is a valid TS string and YAML double-quoted scalar
 
 export const BEGIN = "// BEGIN GENERATED BRAND (scripts/sync-brand.mjs from brand.json; edit brand.json, then npm run brand:sync)";
@@ -48,8 +52,10 @@ function commonFields(p) {
     `  org: ${q(S.githubOrg)},`,
     `  repoUrl: ${q(`https://github.com/${S.githubOrg}/${S.githubRepo}`)},`,
     `  docsUrl: ${q(docsUrl(p))},`,
-    "  /** What users write in `uses:`; pinned to a commit SHA once the repo exists. */",
+    "  /** What users write in `uses:`: the Marketplace repo of this Action. */",
     `  actionRef: ${q(p.actionRef)},`,
+    "  /** The same Action from its folder in the source repo; keeps working. */",
+    `  sourceActionRef: ${q(p.sourceActionRef)},`,
     "  /** Default config file name, at the repository root. */",
     `  configFile: ${q(p.configFile)},`,
     `  version: ${q(p.version)},`,
@@ -73,6 +79,33 @@ function tollbookBlock() {
     `  commentMarker: ${q(C.commentMarker)},`,
     "  /** Label put on the weekly summary issue. */",
     `  weeklyIssueLabel: ${q(C.weeklyIssueLabel)},`,
+    "} as const;",
+    END,
+  ].join("\n");
+}
+
+function cliBlock() {
+  const product = (p) => [
+    `  ${p.dir}: {`,
+    `    displayName: ${q(p.productName)},`,
+    `    actionRef: ${q(p.actionRef)},`,
+    `    sourceActionRef: ${q(p.sourceActionRef)},`,
+    `    configFile: ${q(p.configFile)},`,
+    `    docsUrl: ${q(docsUrl(p))},`,
+    "  },",
+  ];
+  return [
+    BEGIN,
+    "export const BRAND = {",
+    "  /** Suite name, shown in the help. */",
+    `  suite: ${q(S.name)},`,
+    "  /** The command (the npm bin) and the npm package name. */",
+    `  bin: ${q(P.binName)},`,
+    `  npmName: ${q(P.npmName)},`,
+    `  version: ${q(P.version)},`,
+    `  repoUrl: ${q(`https://github.com/${S.githubOrg}/${S.githubRepo}`)},`,
+    ...product(R),
+    ...product(C),
     "} as const;",
     END,
   ].join("\n");
@@ -107,9 +140,9 @@ function actionYml(p) {
   };
 }
 
-function exampleYml(p) {
-  const re = new RegExp(`uses: [\\w.-]+/[\\w.-]+/${p.dir}@v\\d+`, "g");
-  return (s) => s.replace(re, `uses: ${p.actionRef}`);
+/** `uses: <org>/<product>@vN` or `uses: <org>/<repo>/<product>@vN` becomes the brand actionRef. */
+function exampleYml(...products) {
+  return (s) => products.reduce((t, p) => t.replace(new RegExp(`uses: [\\w.-]+/(?:[\\w.-]+/)?${p.dir}@v\\d+`, "g"), `uses: ${p.actionRef}`), s);
 }
 
 function packageJson(p) {
@@ -125,6 +158,21 @@ function packageJson(p) {
     });
     return JSON.stringify(pkg, null, 2) + "\n";
   };
+}
+
+function cliPackageJson(s) {
+  const pkg = JSON.parse(s);
+  Object.assign(pkg, {
+    name: P.npmName,
+    version: P.version,
+    description: P.description,
+    license: P.license,
+    author: S.author,
+    homepage: `https://github.com/${S.githubOrg}/${S.githubRepo}#readme`,
+    repository: { type: "git", url: `git+https://github.com/${S.githubOrg}/${S.githubRepo}.git`, directory: P.dir },
+    bin: { [P.binName]: "./dist/chaffbroom.js" },
+  });
+  return JSON.stringify(pkg, null, 2) + "\n";
 }
 
 /** Every file the sync owns, with its current and wanted content. */
@@ -148,6 +196,14 @@ export function plannedFiles() {
     plan(`${p.dir}/package.json`, packageJson(p));
     plan(`${p.dir}/LICENSE`, () => licensePointer(p));
   }
+  if (existsSync(join(ROOT, P.dir))) {
+    plan(`${P.dir}/src/brand.ts`, (s, f) => withBlock(s, cliBlock(), f));
+    plan(`${P.dir}/package.json`, cliPackageJson);
+    const tpl = join(ROOT, P.dir, "templates");
+    for (const f of existsSync(tpl) ? readdirSync(tpl).sort() : []) {
+      if (/\.ya?ml$/.test(f)) plan(`${P.dir}/templates/${f}`, exampleYml(R, C));
+    }
+  }
   return files;
 }
 
@@ -157,10 +213,11 @@ export function drifted() {
 
 /** Strings that may appear in a product's src/ (.ts) only inside its brand.ts. */
 export function brandLiterals() {
-  const common = (p) => [S.name, S.githubOrg, p.productName, p.actionRef, p.configFile, docsUrl(p)];
+  const common = (p) => [S.name, S.githubOrg, p.productName, p.actionRef, p.sourceActionRef, p.configFile, docsUrl(p)];
   return {
     [R.dir]: common(R),
     [C.dir]: [...common(C), C.commentMarker],
+    [P.dir]: [S.name, P.npmName, R.productName, C.productName, R.actionRef, C.actionRef, R.sourceActionRef, C.sourceActionRef],
   };
 }
 

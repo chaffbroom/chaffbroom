@@ -28,7 +28,11 @@ function files(dir: string): string[] {
 const CONTACT = /^  Contact: (chaffbroom@[a-z]+\.ai)$/m.exec(readFileSync(join(ROOT, 'README.md'), 'utf8'))?.[1] ?? 'missing';
 const OUR_DOMAIN = CONTACT.split('@')[1] ?? 'missing';
 
-const CODE = ['winnow', 'tollbook'].flatMap((p) => [...files(join(ROOT, p, 'src')), ...files(join(ROOT, p, 'dist')), join(ROOT, p, 'action.yml')]);
+const CODE = [
+  ...['winnow', 'tollbook'].flatMap((p) => [...files(join(ROOT, p, 'src')), ...files(join(ROOT, p, 'dist')), join(ROOT, p, 'action.yml')]),
+  // the npm package: init, its templates and the bundle of both CLIs
+  ...files(join(ROOT, 'cli', 'src')), ...files(join(ROOT, 'cli', 'templates')), join(ROOT, 'cli', 'dist', 'chaffbroom.js'),
+];
 
 describe('free really is free', () => {
   it('every URL in the source, the bundles and action.yml is GitHub or a provider', () => {

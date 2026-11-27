@@ -1,0 +1,25 @@
+# Written by `npx chaffbroom init`. Chaffbroom Tollbook's weekly summary: the most expensive
+# workflows and the rerun waste of the last 7 days, in the job summary and as an issue.
+name: Actions cost weekly
+
+on:
+  schedule:
+    - cron: "0 7 * * 1"         # Mondays 07:00 UTC
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+  issues: write
+
+jobs:
+  summary:
+    runs-on: ubuntu-slim
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: chaffbroom/tollbook@v0   # pin to a release commit SHA if you prefer
+        with:
+          mode: weekly
+          days: "7"
+          top: "5"
+          issue: "true"             # also opens an issue; the job summary always has it

@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-slim
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: chaffbroom/chaffbroom/tollbook@v0   # brand.json; pin to a release commit SHA in your own workflow
+      - uses: chaffbroom/tollbook@v0   # brand.json; pin to a release commit SHA in your own workflow
         with:
           mode: weekly
           days: "7"

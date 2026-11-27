@@ -6,7 +6,7 @@ checks). Needs a hosted side, which does not exist. To ask about it:
 Contact: chaffbroom@sivakoza.ai
 
 Everything else in Chaffbroom Tollbook (the PR comment, the budget gate
-and the **per-repo** weekly summary) is free and open source and stays that way; nothing in
+and the **per-repo** weekly summary) is free, source available under FSL-1.1-ALv2, and stays that way; nothing in
 this note changes it.
 
 ## What it is

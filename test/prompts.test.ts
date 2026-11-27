@@ -1,21 +1,25 @@
 // The prompts in prompts/ only use commands and flags the CLIs really have: each is checked
-// against the CLI's own --help, run from the committed bundle.
+// against the command's own --help, run from the committed bundle of the npm package
+// (`npx chaffbroom winnow|tollbook|init ...`) or of the product (`node .../dist/cli.js ...`).
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const ROOT = join(import.meta.dirname, '..');
-const help = (p: string) => execFileSync(process.execPath, [join(ROOT, p, 'dist', 'cli.js'), '--help'], { encoding: 'utf8' });
-const HELP = { winnow: help('winnow'), tollbook: help('tollbook') };
-const COMMANDS = { winnow: ['plan', 'apply'], tollbook: ['pr', 'weekly', 'billing', 'prices'] };
+const help = (...args: string[]) => execFileSync(process.execPath, [join(ROOT, 'cli', 'dist', 'chaffbroom.js'), ...args, '--help'], { encoding: 'utf8' });
+const HELP = { winnow: help('winnow'), tollbook: help('tollbook'), init: help('init') };
+const COMMANDS = { winnow: ['plan', 'apply'], tollbook: ['pr', 'weekly', 'billing', 'prices'], init: ['init'] };
+type Tool = keyof typeof HELP;
+const flagsOf = (rest: string) => [...rest.matchAll(/(?<![\w-])(--?[a-z][a-z-]*)/g)].map((f) => f[1] as string);
 
-/** Every `node ./.chaffbroom/<tool>/dist/cli.js <command> [flags]` and every `<tool> <command>` in a prompt. */
-function invocations(text: string): { tool: 'winnow' | 'tollbook'; command: string; flags: string[] }[] {
-  const out: { tool: 'winnow' | 'tollbook'; command: string; flags: string[] }[] = [];
-  for (const m of text.matchAll(/node \S*?(winnow|tollbook)\/dist\/cli\.js\s+([a-z]+)([^\n`]*)/g)) {
-    out.push({ tool: m[1] as 'winnow' | 'tollbook', command: m[2] as string, flags: [...(m[3] ?? '').matchAll(/(?<![\w-])(--?[a-z][a-z-]*)/g)].map((f) => f[1] as string) });
+/** Every `npx chaffbroom <tool> <command> [flags]`, `npx chaffbroom init [flags]` and `node .../<tool>/dist/cli.js <command> [flags]` in a prompt. */
+function invocations(text: string): { tool: Tool; command: string; flags: string[] }[] {
+  const out: { tool: Tool; command: string; flags: string[] }[] = [];
+  for (const m of text.matchAll(/(?:npx (?:--yes )?chaffbroom |node \S*?)(winnow|tollbook)(?:\/dist\/cli\.js)?\s+([a-z]+)([^\n`]*)/g)) {
+    out.push({ tool: m[1] as Tool, command: m[2] as string, flags: flagsOf(m[3] ?? '') });
   }
+  for (const m of text.matchAll(/npx (?:--yes )?chaffbroom init([^\n`]*)/g)) out.push({ tool: 'init', command: 'init', flags: flagsOf(m[1] ?? '') });
   return out;
 }
 
@@ -34,7 +38,7 @@ describe('prompts/ match the real CLIs', () => {
 
     it(`${file}: the "Flags it relies on" list is in --help`, () => {
       const line = /Flags it relies on:([\s\S]*?)\(/.exec(text)?.[1] ?? '';
-      const tools = file === 'setup.md' ? (['winnow', 'tollbook'] as const) : ([file.replace('.md', '')] as ['winnow' | 'tollbook']);
+      const tools = file === 'setup.md' ? (['winnow', 'tollbook', 'init'] as const) : ([file.replace('.md', '')] as [Tool]);
       for (const f of line.matchAll(/(?<![\w-])(--[a-z][a-z-]*)/g)) {
         expect(tools.some((t) => HELP[t].includes(f[1] as string)), `${file}: ${f[1]}`).toBe(true);
       }
@@ -52,15 +56,19 @@ describe('prompts/ match the real CLIs', () => {
     const text = readFileSync(join(ROOT, 'prompts', 'setup.md'), 'utf8');
     expect(text).toMatch(/Before you add or edit any file, list the files and the change, and wait for my yes\./);
     expect(text).toMatch(/never run winnow apply/);
-    expect(invocations(text).map((c) => c.command).sort()).toEqual(['plan', 'weekly']);
+    expect(invocations(text).map((c) => c.command).sort()).toEqual(['init', 'plan', 'weekly']);
+    expect(text).toMatch(/init --dry-run/);
+    expect(text).toMatch(/After my yes, run the same\s+command with --yes/);
   });
 });
 
 describe('negative control', () => {
   it('a made-up flag or command is caught', () => {
-    const [c] = invocations('node ./.chaffbroom/winnow/dist/cli.js plan --dry-run');
+    const [c] = invocations('npx chaffbroom winnow plan --dry-run');
     expect(c?.flags).toEqual(['--dry-run']);
     expect(HELP.winnow).not.toMatch(/(^|[\s,|[])--dry-run([\s,<\]]|$)/m);
+    expect(invocations('npx chaffbroom init --apply-now')[0]?.flags).toEqual(['--apply-now']);
+    expect(HELP.init).not.toMatch(/(^|[\s,|[])--apply-now([\s,<\]]|$)/m);
     expect(COMMANDS.tollbook).not.toContain(invocations('node a/tollbook/dist/cli.js report')[0]?.command);
   });
 });

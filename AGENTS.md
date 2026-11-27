@@ -4,24 +4,32 @@ For coding agents working in this repository, or using its tools from another on
 
 ## What this is
 
-Two GitHub Actions, each also a CLI and a TypeScript library, under FSL-1.1-ALv2 (`LICENSE`):
+Two GitHub Actions, each also a CLI and a TypeScript library, source available under
+FSL-1.1-ALv2 (`LICENSE`), and the npm package `chaffbroom` that runs both:
 
 - `winnow/`: finds and deletes orphaned preview environments (Neon, Supabase, Vercel, Fly.io,
   Railway, Cloudflare). `plan` by default; `apply --yes` deletes.
 - `tollbook/`: GitHub Actions cost per pull request, a weekly repo summary and a budget gate.
+- `cli/`: the npm package. `npx chaffbroom init` writes the workflows; `npx chaffbroom winnow ...`
+  and `npx chaffbroom tollbook ...` are the products' CLIs, same flags.
 
 Everything here is free and runs with the user's own tokens. Nothing calls a server of ours.
 - Enterprise (hosted parts, support): chaffbroom@sivakoza.ai. Nothing here needs it.
 
 ## Using the tools (from another repository)
 
-- No install: `node <clone>/winnow/dist/cli.js` and `node <clone>/tollbook/dist/cli.js` are
-  single bundled files; Node 20+. The packages are not on npm.
-- `--help` on each CLI lists every flag. `--format json` is the machine-readable output.
+- `npx chaffbroom winnow ...` and `npx chaffbroom tollbook ...`: one bundled file, no
+  dependencies, Node 20+. Without npm, `node <clone>/winnow/dist/cli.js` and
+  `node <clone>/tollbook/dist/cli.js` are the same CLIs.
+- Set a repository up with `npx chaffbroom init --dry-run` (shows the files), then `--yes`
+  after the user's yes. It prints `gh secret set NAME` lines; the user runs them.
+- In workflows: `uses: chaffbroom/winnow@v0` and `uses: chaffbroom/tollbook@v0` (the
+  Marketplace repos); `chaffbroom/chaffbroom/winnow@v0` and `.../tollbook@v0` run the same code.
+- `--help` on each command lists every flag. `--format json` is the machine-readable output.
 - Ready prompts: `prompts/setup.md` (set it up and try it), `prompts/winnow.md`,
   `prompts/tollbook.md`.
-- Never run `winnow apply`, `tollbook pr --comment` or `tollbook weekly --issue` without the
-  user's explicit yes. Never ask for a token in chat or print one; read it from the
+- Never run `winnow apply`, `tollbook pr --comment`, `tollbook weekly --issue` or
+  `init --yes` without the user's explicit yes. Never ask for a token in chat or print one; read it from the
   environment (`gh auth token` for GitHub).
 
 ## Working in this repository
@@ -32,10 +40,13 @@ npm run all            # brand check, typecheck, every test, build
 npm run lint:actions   # actionlint on the example workflows
 ```
 
-- Node 20+. npm workspaces: `winnow`, `tollbook`. Suite tests are in `test/`.
+- Node 20+. npm workspaces: `winnow`, `tollbook`, `cli`. Suite tests are in `test/`.
 - Tests never reach the network: `test/setup.ts` replaces `fetch` with one that throws. Inject
   `test/helpers/mockFetch` in a product test instead.
-- `dist/` is committed. After changing `src/`, run `npm run build` and commit `dist/` too.
+- `dist/` is committed. After changing `src/`, run `npm run build` and commit `dist/` too
+  (`cli/dist/chaffbroom.js` bundles both products, so it changes with them).
+- Releases: `RELEASING.md`. Describe the licence as "source available under FSL-1.1-ALv2"
+  (it is not OSI-approved).
 - Brand strings (names, org, action refs, CLI names) live in `brand.json`. Change them there,
   then `npm run brand:sync`. A brand literal in `src/` outside `brand.ts` fails the tests.
 - Keep the safety rules in each README: plan by default, delete only by the id the provider

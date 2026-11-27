@@ -1,0 +1,43 @@
+{
+  "name": "chaffbroom",
+  "version": "0.3.0",
+  "description": "Chaffbroom Winnow and Chaffbroom Tollbook from one command: init writes the GitHub workflows, winnow and tollbook run the CLIs.",
+  "license": "FSL-1.1-ALv2",
+  "author": "Chaffbroom authors",
+  "homepage": "https://github.com/chaffbroom/chaffbroom#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chaffbroom/chaffbroom.git",
+    "directory": "cli"
+  },
+  "keywords": [
+    "github-actions",
+    "preview-environments",
+    "ci-cost",
+    "github-actions-cost",
+    "pull-requests",
+    "cleanup",
+    "source-available",
+    "fsl"
+  ],
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "chaffbroom": "./dist/chaffbroom.js"
+  },
+  "files": [
+    "dist/chaffbroom.js",
+    "README.md",
+    "LICENSE",
+    "THIRD-PARTY-LICENSES.md"
+  ],
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "build": "node build.mjs",
+    "check:bundle": "node build.mjs --check",
+    "prepack": "node scripts/prepack.mjs"
+  }
+}

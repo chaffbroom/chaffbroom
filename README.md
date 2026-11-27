@@ -13,21 +13,41 @@ license key.
 
 ## Quick start
 
-Node 20+ and nothing else: each product's `dist/cli.js` is one bundled file, so a clone needs no
-`npm install`. The packages are not on npm yet.
+In your repository, with Node 20+:
 
 ```sh
-git clone --depth 1 https://github.com/chaffbroom/chaffbroom   # next to your repository
-cd your-repo
-cp ../chaffbroom/winnow/examples/.winnow.yml .     # keep only the providers you use
-node ../chaffbroom/winnow/dist/cli.js plan          # lists orphans, deletes nothing
-GITHUB_TOKEN=$(gh auth token) node ../chaffbroom/tollbook/dist/cli.js weekly --repo owner/name
+npx chaffbroom init           # shows the workflow files it would write; writes nothing
+npx chaffbroom init --yes     # writes .winnow.yml and .github/workflows/{winnow,tollbook-pr,tollbook-weekly}.yml
+```
+
+`init` finds your preview providers (`vercel.json`, `fly.toml`, ...; or name them with
+`--provider`) and the workflows that run on your pull requests. It never asks for a token: it
+prints the `gh secret set` lines for the provider tokens, and `gh` asks you for each value.
+Winnow starts in plan mode (it lists, it deletes nothing) until you set `WINNOW_MODE: apply`.
+Tollbook needs no secret. Try both locally first:
+
+```sh
+npx chaffbroom winnow plan                                        # lists orphans, deletes nothing
+GITHUB_TOKEN=$(gh auth token) npx chaffbroom tollbook weekly --repo owner/name
 ```
 
 Winnow reads each provider's token from the environment (`NEON_API_KEY`, `VERCEL_TOKEN`, ...);
 a provider without one is skipped and reported, and the exit code is 1. Tollbook needs a
-`GITHUB_TOKEN` that can read Actions. For CI, copy a workflow from
-[`winnow/examples/workflows/`](winnow/examples/workflows/) or
+`GITHUB_TOKEN` that can read Actions. The npm package is one bundled file with no
+dependencies ([`cli/`](cli/)); `npx chaffbroom winnow ...` and `npx chaffbroom tollbook ...`
+take the same commands and flags as each product's CLI.
+
+## GitHub Actions
+
+```yaml
+- uses: chaffbroom/winnow@v0     # GitHub Marketplace: one Action per repository
+- uses: chaffbroom/tollbook@v0
+```
+
+The same Actions also run from their folders here, as `uses: chaffbroom/chaffbroom/winnow@v0`
+and `uses: chaffbroom/chaffbroom/tollbook@v0`; both refs run the same code. Pin to a release
+commit SHA if you prefer. Workflows to copy by hand:
+[`winnow/examples/workflows/`](winnow/examples/workflows/) and
 [`tollbook/examples/workflows/`](tollbook/examples/workflows/); run Winnow in `plan` first.
 
 **What you pay, to others, not to us:** the GitHub Actions minutes these jobs use (free on
@@ -37,8 +57,8 @@ own rate limits; none of the providers listed charges for them.
 
 ## Plans
 
-- **Free & open source:** all of the code. Winnow, Tollbook, the CLIs and the libraries, with
-  no key and no plan gate.
+- **Free & source available:** all of the code, source available under FSL-1.1-ALv2:
+  Winnow, Tollbook, the CLIs, the npm package and the libraries, with no key and no plan gate.
 - **Enterprise:** the hosted parts, plus support. Today that is support. The hosted org-wide
   Tollbook report is Enterprise and not available yet ([design note](tollbook/docs/org-report.md)).
   Monthly subscription, priced per organization.
@@ -69,13 +89,19 @@ from 0.2.0 on, is under FSL-1.1-ALv2. Third-party code: [LICENSES.md](LICENSES.m
 
 - npm workspaces at this root; one toolchain: TypeScript 5.9.3, @types/node 22, Vitest 5,
   esbuild 0.28.
-- [`brand.json`](brand.json) holds every name, the org and the URLs. `npm run brand:sync`
-  rewrites each product's `src/brand.ts`, `action.yml`, example `uses:` refs, `package.json` and
-  one-line `LICENSE` pointer; `npm run brand:check` and `test/brand.test.ts` fail on drift or on
+- [`brand.json`](brand.json) holds every name, the org, the URLs and the action refs.
+  `npm run brand:sync` rewrites each product's `src/brand.ts`, `action.yml`, example `uses:`
+  refs, `package.json` and one-line `LICENSE` pointer, and the npm package's `src/brand.ts`,
+  `package.json` and workflow templates; `npm run brand:check` and `test/brand.test.ts` fail on drift or on
   a brand literal in `src/` outside `brand.ts`. A rename is one edit plus a sync (prose in
   READMEs and docs is not rewritten: grep for the old value).
-- `dist/` holds each product's bundled CLI and Action entry and is committed; `lib/` (tsc
-  output for library consumers) is gitignored.
+- `dist/` holds each product's bundled CLI and Action entry, and the npm package's one-file
+  bundle (`cli/dist/chaffbroom.js`), and is committed; `lib/` (tsc output for library
+  consumers) is gitignored. `npm run check:bundles` fails when the package bundle is stale.
+- [`cli/`](cli/) is the npm package `chaffbroom`: `init` plus both CLIs, built with esbuild into
+  one file with no runtime dependencies. Releases: [RELEASING.md](RELEASING.md) and
+  [`.github/workflows/release.yml`](.github/workflows/release.yml) (npm trusted publishing,
+  provenance).
 - Every product test runs with a global `fetch` that throws (`test/setup.ts`), so no test can
   reach a real provider or GitHub API.
 
@@ -84,7 +110,7 @@ from 0.2.0 on, is under FSL-1.1-ALv2. Third-party code: [LICENSES.md](LICENSES.m
 ```
 npm install
 npm run all            # brand:check, typecheck, tests (both products + suite), build
-npm run lint:actions   # actionlint on the example workflows
+npm run lint:actions   # actionlint on the example, init and release workflows
 ```
 
 The suite tests include an actionlint smoke (`test/actionlint.test.ts`): both `action.yml`

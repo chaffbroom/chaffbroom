@@ -7385,12 +7385,14 @@ var BRAND = {
   org: "chaffbroom",
   repoUrl: "https://github.com/chaffbroom/chaffbroom",
   docsUrl: "https://github.com/chaffbroom/chaffbroom/tree/main/winnow#readme",
-  /** What users write in `uses:`; pinned to a commit SHA once the repo exists. */
-  actionRef: "chaffbroom/chaffbroom/winnow@v0",
+  /** What users write in `uses:`: the Marketplace repo of this Action. */
+  actionRef: "chaffbroom/winnow@v0",
+  /** The same Action from its folder in the source repo; keeps working. */
+  sourceActionRef: "chaffbroom/chaffbroom/winnow@v0",
   /** Default config file name, at the repository root. */
   configFile: ".winnow.yml",
-  version: "0.2.0",
-  userAgent: "chaffbroom-winnow/0.2.0 (+https://github.com/chaffbroom/chaffbroom/tree/main/winnow#readme)"
+  version: "0.3.0",
+  userAgent: "chaffbroom-winnow/0.3.0 (+https://github.com/chaffbroom/chaffbroom/tree/main/winnow#readme)"
 };
 
 // src/config.ts

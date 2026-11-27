@@ -8,7 +8,7 @@ the suite `brand.json` (generated into `src/brand.ts`). Use it from your coding 
 
 ## Free and Enterprise
 
-- **Free & open source** under FSL-1.1-ALv2 ([LICENSE](../LICENSE)): the PR comment, the budget
+- **Free & source available** under FSL-1.1-ALv2 ([LICENSE](../LICENSE)): the PR comment, the budget
   gate and the per-repo weekly summary, with no key and no plan gate. They run on your runner
   with your token and send nothing anywhere.
 - **Enterprise:** support, and the **org-wide** weekly report across repositories. The org
@@ -90,6 +90,9 @@ See [`examples/.tollbook.yml`](examples/.tollbook.yml): `budget_usd`, `runner_ma
 
 ## CLI
 
+`npx chaffbroom tollbook <command>` (the npm package `chaffbroom`, Node 20+), or
+`node dist/cli.js <command>` from a clone.
+
 ```
 tollbook pr --pr 123                 # text summary
 tollbook pr --pr 123 --comment       # create/update the sticky comment
@@ -139,6 +142,14 @@ workflow finishes, but that run does not show as a check on the PR), or re-run t
 - Cache hit/miss is not in the API; the comment shows cache entries and size only.
 
 ## GitHub Action
+
+```yaml
+- uses: chaffbroom/tollbook@v0   # the GitHub Marketplace repo
+```
+
+`uses: chaffbroom/chaffbroom/tollbook@v0` (this folder of the source repo) runs the same code.
+`npx chaffbroom init` writes a `workflow_run` workflow for the PR comment and the weekly one.
+By hand:
 
 - [`examples/workflows/tollbook-pr.yml`](examples/workflows/tollbook-pr.yml): a last `cost` job in
   the PR workflow (`needs:` the others, `if: always()`), so the budget gate shows up as a PR check.

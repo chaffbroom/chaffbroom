@@ -24,6 +24,8 @@ function lintRepo(localWorkflow: string) {
   const wf = join(dir, '.github', 'workflows');
   mkdirSync(wf, { recursive: true });
   writeFileSync(join(wf, 'local-actions.yml'), localWorkflow);
+  // the release workflow, as it is (it uses no local action)
+  cpSync(join(ROOT, '.github', 'workflows', 'release.yml'), join(wf, 'release.yml'));
   for (const p of PRODUCTS) {
     mkdirSync(join(dir, p.dir));
     cpSync(join(ROOT, p.dir, 'action.yml'), join(dir, p.dir, 'action.yml'));

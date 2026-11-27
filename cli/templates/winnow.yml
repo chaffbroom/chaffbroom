@@ -1,0 +1,49 @@
+# Written by `npx chaffbroom init`. Chaffbroom Winnow deletes preview environments whose pull
+# request is merged, closed or missing, or that are past their TTL (rules in .winnow.yml).
+#
+# It starts in plan mode: each run lists what it would delete in the job summary and deletes
+# nothing. When the plan looks right, set WINNOW_MODE below to apply. A manual run can pick
+# the mode either way (Actions > Preview cleanup > Run workflow).
+name: Preview cleanup
+
+on:
+  schedule:
+    - cron: "17 3 * * *"        # nightly: everything past its TTL or orphaned
+  pull_request:
+    types: [closed]             # as soon as a PR closes or merges: only that PR's previews
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: plan or apply
+        default: plan
+
+env:
+  WINNOW_MODE: plan             # plan lists, apply deletes
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: preview-cleanup
+  cancel-in-progress: false
+
+jobs:
+  winnow:
+    # Fork PRs get no secrets, so there is nothing to clean up with.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: chaffbroom/winnow@v0   # pin to a release commit SHA if you prefer
+        with:
+          mode: ${{ inputs.mode || env.WINNOW_MODE }}
+          yes: ${{ (inputs.mode || env.WINNOW_MODE) == 'apply' }}
+          pr: ${{ github.event.pull_request.number }}
+          max-deletes: "50"
+          neon-api-key: ${{ secrets.NEON_API_KEY }}
+          supabase-access-token: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          vercel-token: ${{ secrets.VERCEL_TOKEN }}
+          fly-api-token: ${{ secrets.FLY_API_TOKEN }}
+          railway-token: ${{ secrets.RAILWAY_TOKEN }}
+          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}

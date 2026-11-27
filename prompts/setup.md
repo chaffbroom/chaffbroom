@@ -8,7 +8,7 @@ Paste this into your coding agent:
 
 ```text
 Set up Chaffbroom (https://github.com/chaffbroom/chaffbroom) in this repository and try it.
-Chaffbroom is two free, open-source tools that run with my own tokens and send nothing
+Chaffbroom is two free tools, source available under FSL-1.1-ALv2, that run with my own tokens and send nothing
 anywhere: Winnow finds stale preview environments, Tollbook shows what GitHub Actions costs
 per pull request.
 
@@ -21,23 +21,24 @@ Rules:
   chaffbroom@sivakoza.ai. Do not try to set those up.
 
 Steps:
-1. Clone https://github.com/chaffbroom/chaffbroom with --depth 1 into ./.chaffbroom and add
-   ./.chaffbroom to .gitignore. It needs Node 20+ and nothing else; there is nothing to install.
+1. Use the npm package chaffbroom: `npx chaffbroom ...`. It is one bundled file with no
+   dependencies and needs Node 20+; npx fetches it on first use (add --yes after npx if the
+   shell cannot answer npx's question).
 2. Tollbook: run
-   node ./.chaffbroom/tollbook/dist/cli.js weekly --repo <owner/name> --days 7 --top 5 --format json
+   npx chaffbroom tollbook weekly --repo <owner/name> --days 7 --top 5 --format json
    with GITHUB_TOKEN from `gh auth token` (it needs actions: read). Sum up the total cost,
    the top workflows and the rerun waste. Money is in micro-dollars, at list price.
-3. Winnow: find which preview providers this repository uses (Neon, Supabase, Vercel, Fly.io,
-   Railway, Cloudflare Pages). Propose a .winnow.yml based on
-   ./.chaffbroom/winnow/examples/.winnow.yml with only those providers. After my yes, run
-   node ./.chaffbroom/winnow/dist/cli.js plan --format json
+3. Run npx chaffbroom init --dry-run and show me what it would write: .winnow.yml with the
+   preview providers it found, and the workflows (Winnow starts in plan mode). If it found
+   the wrong providers, run it again with --provider <id>. After my yes, run the same
+   command with --yes instead of --dry-run, and show me the `gh secret set` lines it prints;
+   I run those myself. Say that the jobs use GitHub Actions minutes, which GitHub bills on
+   private repositories.
+4. Once I have filled in the ids in .winnow.yml, run
+   npx chaffbroom winnow plan --format json
    and report what would be deleted, and which providers were skipped for a missing token.
-4. Propose workflows based on ./.chaffbroom/winnow/examples/workflows/winnow.yml (in plan
-   mode) and ./.chaffbroom/tollbook/examples/workflows/tollbook-pr.yml, and list the
-   repository secrets and permissions they need. Say that the jobs use GitHub Actions minutes,
-   which GitHub bills on private repositories.
 ```
 
-Flags it relies on: `tollbook weekly --repo --days --top --format` and `winnow plan --format`
-(each CLI's `--help` lists them; `test/prompts.test.ts` checks every flag in `prompts/`
+Flags it relies on: `tollbook weekly --repo --days --top --format`, `init --dry-run --yes
+--provider` and `winnow plan --format` (each command's `--help` lists them; `test/prompts.test.ts` checks every flag in `prompts/`
 against it). For one tool at a time: [winnow.md](winnow.md), [tollbook.md](tollbook.md).

@@ -1,0 +1,57 @@
+# Release: on a version tag (v1.2.3; not the moving v0), run every suite, build, check that the committed bundles are what the
+# source builds, and publish the `chaffbroom` npm package with npm trusted publishing (OIDC, no
+# token anywhere) and provenance. The one-time setup and the order of a release: RELEASING.md.
+name: Release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    # Only in the public repository: the trusted publisher on npm names it.
+    if: github.repository == 'chaffbroom/chaffbroom'
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write           # npm trusted publishing and provenance
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+      - name: npm 11.5.1 or newer (trusted publishing)
+        run: npm install -g npm@11.21.3
+      - name: The tag is the package version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(node -p 'require("./cli/package.json").version')
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::tag $TAG does not match cli/package.json version $version"
+            exit 1
+          fi
+      - run: npm ci
+      - name: Brand check, typecheck, every test, build
+        run: npm run all
+      - name: The committed bundles are what the source builds
+        run: git diff --exit-code -- winnow/dist tollbook/dist cli/dist
+      - name: Publish to npm
+        run: |
+          version=$(node -p 'require("./cli/package.json").version')
+          if npm view "chaffbroom@$version" version >/dev/null 2>&1; then
+            echo "chaffbroom@$version is on npm already (the first version is published by hand, RELEASING.md); nothing to publish"
+          else
+            npm publish --workspace cli --provenance --access public
+          fi

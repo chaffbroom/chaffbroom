@@ -1,0 +1,18 @@
+# Optional. Without this file tollbook uses the bundled price table and no budget.
+budget_usd: 5.00              # PR budget gate; the CLI's --budget overrides it
+
+runner_map:                   # labels GitHub's price table cannot know about
+  linux-8core: linux_8_core   # an org larger runner -> its SKU
+  gpu-box: linux_4_core_gpu
+  build-farm: self-hosted     # treated as $0
+  partner-runner: 0.004       # or a custom USD/minute rate
+
+ignore_workflows:
+  - Chaffbroom Tollbook                   # don't count the cost job itself
+
+weekly:
+  days: 7
+  top: 5
+
+max_runs: 500                 # cap on workflow runs fetched per report
+# prices_file: ./my-prices.json

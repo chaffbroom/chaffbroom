@@ -1,0 +1,8 @@
+{
+  "total_apps": 3,
+  "apps": [
+    { "id": "app-prod", "name": "shop-prod", "machine_count": 4, "network": "default" },
+    { "id": "app-102", "name": "shop-pr-102", "machine_count": 1, "network": "default" },
+    { "id": "app-101", "name": "shop-pr-101", "machine_count": 2, "network": "default" }
+  ]
+}

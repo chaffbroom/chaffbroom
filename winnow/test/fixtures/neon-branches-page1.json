@@ -1,0 +1,7 @@
+{
+  "branches": [
+    { "id": "br-main-0001", "project_id": "proj-1", "name": "main", "created_at": "2026-01-10T09:00:00Z", "updated_at": "2026-10-27T09:00:00Z", "default": true, "primary": true, "protected": false },
+    { "id": "br-prev-0101", "project_id": "proj-1", "parent_id": "br-main-0001", "name": "preview/feature-a", "created_at": "2026-10-26T10:00:00Z", "updated_at": "2026-10-26T10:00:00Z", "default": false, "primary": false, "protected": false }
+  ],
+  "pagination": { "next": "cursor-2" }
+}

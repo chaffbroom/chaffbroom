@@ -1,0 +1,58 @@
+# Example workflow: copy to .github/workflows/winnow.yml
+name: Preview winnow
+
+on:
+  schedule:
+    - cron: "17 3 * * *"        # nightly sweep of everything past TTL or orphaned
+  pull_request:
+    types: [closed]             # reap this PR's previews as soon as it closes or merges
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: plan or apply
+        default: plan
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: preview-winnow
+  cancel-in-progress: false
+
+jobs:
+  reap:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      # Nightly + manual: sweep all providers. Scheduled runs delete; manual runs default to plan.
+      - name: Sweep
+        if: github.event_name != 'pull_request'
+        uses: chaffbroom/chaffbroom/winnow@v0   # brand.json; pin to a release commit SHA in your own workflow
+        with:
+          mode: ${{ github.event_name == 'schedule' && 'apply' || inputs.mode }}
+          yes: ${{ github.event_name == 'schedule' || inputs.mode == 'apply' }}
+          max-deletes: "50"
+          neon-api-key: ${{ secrets.NEON_API_KEY }}
+          supabase-access-token: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          vercel-token: ${{ secrets.VERCEL_TOKEN }}
+          fly-api-token: ${{ secrets.FLY_API_TOKEN }}
+          railway-token: ${{ secrets.RAILWAY_TOKEN }}
+          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+
+      # PR closed: delete only what belongs to this PR.
+      # Note: secrets are not passed to pull_request runs from forks.
+      - name: Reap this PR
+        if: github.event_name == 'pull_request'
+        uses: chaffbroom/chaffbroom/winnow@v0   # brand.json; pin to a release commit SHA in your own workflow
+        with:
+          mode: apply
+          yes: "true"
+          pr: ${{ github.event.pull_request.number }}
+          neon-api-key: ${{ secrets.NEON_API_KEY }}
+          supabase-access-token: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          vercel-token: ${{ secrets.VERCEL_TOKEN }}
+          fly-api-token: ${{ secrets.FLY_API_TOKEN }}
+          railway-token: ${{ secrets.RAILWAY_TOKEN }}
+          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}

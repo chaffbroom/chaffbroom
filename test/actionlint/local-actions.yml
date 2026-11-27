@@ -1,0 +1,69 @@
+# Not a real workflow: lets actionlint check every input and output of winnow/action.yml and
+# tollbook/action.yml (it only lints workflows; a local `uses:` makes it read the action metadata).
+# actionlint resolves `./winnow` from the git root and silently skips it otherwise, so
+# test/actionlint.test.ts copies both action.yml files and this file into a throwaway git repo
+# and runs actionlint there (plus a negative control).
+name: chaffbroom-local-action-lint
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: write
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - id: winnow
+        uses: ./winnow
+        with:
+          mode: plan
+          yes: "false"
+          config: .winnow.yml
+          pr: ${{ github.event.pull_request.number }}
+          providers: neon,vercel
+          format: markdown
+          max-deletes: "10"
+          fail-on-orphans: "false"
+          reap-open: "false"
+          github-token: ${{ github.token }}
+          neon-api-key: ${{ secrets.NEON_API_KEY }}
+          supabase-access-token: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          vercel-token: ${{ secrets.VERCEL_TOKEN }}
+          fly-api-token: ${{ secrets.FLY_API_TOKEN }}
+          railway-token: ${{ secrets.RAILWAY_TOKEN }}
+          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - id: tollbook
+        uses: ./tollbook
+        with:
+          mode: pr
+          pr: ${{ github.event.pull_request.number }}
+          comment: "true"
+          comment-author: my-app[bot]
+          budget: "5"
+          net: "false"
+          days: "7"
+          top: "5"
+          issue: "false"
+          org: ""
+          config: .tollbook.yml
+          prices: ""
+          github-token: ${{ github.token }}
+      - run: echo "$ORPHANS $TO_DELETE $DELETED $FAILED $PERR $COST $WASTE $NET $OVER $ISSUE"
+        env:
+          ORPHANS: ${{ steps.winnow.outputs.orphans }}
+          TO_DELETE: ${{ steps.winnow.outputs.to-delete }}
+          DELETED: ${{ steps.winnow.outputs.deleted }}
+          FAILED: ${{ steps.winnow.outputs.failed }}
+          PERR: ${{ steps.winnow.outputs.provider-errors }}
+          COST: ${{ steps.tollbook.outputs.cost-usd }}
+          WASTE: ${{ steps.tollbook.outputs.waste-usd }}
+          NET: ${{ steps.tollbook.outputs.net-usd }}
+          OVER: ${{ steps.tollbook.outputs.over-budget }}
+          ISSUE: ${{ steps.tollbook.outputs.issue-url }}

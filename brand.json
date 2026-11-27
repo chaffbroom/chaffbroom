@@ -1,0 +1,41 @@
+{
+  "_comment": "Single source of every brand string in the Chaffbroom suite: suite 'Chaffbroom', products 'Chaffbroom Winnow' (preview-environment cleanup) and 'Chaffbroom Tollbook' (Actions cost per PR), GitHub org 'chaffbroom', public repo chaffbroom/chaffbroom, site https://chaffbroom.dev. Edit here, then run `npm run brand:sync` at the suite root: it rewrites the generated block in each product's src/brand.ts, each action.yml (name, description, author), the `uses:` refs in examples/workflows/*.yml, each package.json (name, version, description, license, author, bin) and each product's one-line LICENSE pointer. Prose (README.md, docs/) is not rewritten: grep for the old value after a rename. `npm run brand:check` (and test/brand.test.ts) fails when a generated file drifts or a brand literal appears in src/ outside brand.ts.",
+  "suite": {
+    "name": "Chaffbroom",
+    "slug": "chaffbroom",
+    "author": "Chaffbroom authors",
+    "copyrightYear": "2026",
+    "githubOrg": "chaffbroom",
+    "githubRepo": "chaffbroom",
+    "npmScope": "@chaffbroom",
+    "docsBase": "https://github.com/chaffbroom/chaffbroom/tree/main",
+    "website": "https://chaffbroom.dev",
+    "license": "FSL-1.1-ALv2"
+  },
+  "products": {
+    "winnow": {
+      "dir": "winnow",
+      "productName": "Chaffbroom Winnow",
+      "npmName": "@chaffbroom/winnow",
+      "cliName": "winnow",
+      "version": "0.2.0",
+      "description": "Find and delete orphaned preview environments (Neon, Supabase, Vercel, Fly.io, Railway, Cloudflare) by PR state and age.",
+      "license": "FSL-1.1-ALv2",
+      "actionRef": "chaffbroom/chaffbroom/winnow@v0",
+      "configFile": ".winnow.yml"
+    },
+    "tollbook": {
+      "dir": "tollbook",
+      "productName": "Chaffbroom Tollbook",
+      "npmName": "@chaffbroom/tollbook",
+      "cliName": "tollbook",
+      "version": "0.2.0",
+      "description": "GitHub Actions cost per PR (reruns and cancelled runs included) as a sticky comment, a weekly summary, and an optional budget gate.",
+      "license": "FSL-1.1-ALv2",
+      "actionRef": "chaffbroom/chaffbroom/tollbook@v0",
+      "configFile": ".tollbook.yml",
+      "commentMarker": "<!-- chaffbroom-tollbook:sticky -->",
+      "weeklyIssueLabel": "tollbook"
+    }
+  }
+}

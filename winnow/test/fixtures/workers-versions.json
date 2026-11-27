@@ -1,0 +1,13 @@
+{
+  "success": true,
+  "errors": [],
+  "messages": [],
+  "result": {
+    "items": [
+      { "id": "ver-3", "number": 3, "metadata": { "created_on": "2026-10-26T00:00:00Z", "source": "wrangler", "hasPreview": true }, "annotations": { "workers/tag": "pr-101" } },
+      { "id": "ver-2", "number": 2, "metadata": { "created_on": "2026-09-01T00:00:00Z", "source": "wrangler", "hasPreview": true }, "annotations": { "workers/tag": "pr-102" } },
+      { "id": "ver-1", "number": 1, "metadata": { "created_on": "2026-08-01T00:00:00Z", "source": "dash" } }
+    ]
+  },
+  "result_info": { "page": 1, "per_page": 50, "total_pages": 1 }
+}

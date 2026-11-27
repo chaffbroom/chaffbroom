@@ -1,0 +1,5 @@
+[
+  { "id": "uuid-main", "name": "main", "project_ref": "mainref", "parent_project_ref": "mainref", "is_default": true, "git_branch": "main", "pr_number": null, "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-10-01T00:00:00Z", "status": "FUNCTIONS_DEPLOYED", "persistent": true },
+  { "id": "uuid-103", "name": "fix-typo", "project_ref": "branchref103", "parent_project_ref": "mainref", "is_default": false, "git_branch": "fix-typo", "pr_number": 103, "created_at": "2026-10-25T00:00:00Z", "updated_at": "2026-10-25T00:00:00Z", "status": "FUNCTIONS_DEPLOYED", "persistent": false },
+  { "id": "uuid-101", "name": "feature-a", "project_ref": "branchref101", "parent_project_ref": "mainref", "is_default": false, "git_branch": "feature-a", "pr_number": 101, "created_at": "2026-10-26T00:00:00Z", "updated_at": "2026-10-26T00:00:00Z", "status": "FUNCTIONS_DEPLOYED", "persistent": false }
+]

@@ -1,0 +1,11 @@
+{
+  "data": {
+    "environments": {
+      "edges": [
+        { "node": { "id": "env-prod", "name": "production", "createdAt": "2026-01-01T00:00:00Z" } },
+        { "node": { "id": "env-103", "name": "shop-pr-103", "createdAt": "2026-10-24T00:00:00Z" } },
+        { "node": { "id": "env-101", "name": "shop-pr-101", "createdAt": "2026-10-26T00:00:00Z" } }
+      ]
+    }
+  }
+}

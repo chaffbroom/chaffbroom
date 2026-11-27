@@ -1,0 +1,7 @@
+{
+  "deployments": [
+    { "uid": "dpl_prod1", "name": "web", "url": "web-prod1.vercel.app", "created": 1792310400000, "readyState": "READY", "target": "production", "projectId": "prj_1", "meta": { "githubCommitRef": "main" } },
+    { "uid": "dpl_pr101", "name": "web", "url": "web-pr101.vercel.app", "created": 1793008800000, "readyState": "READY", "target": null, "projectId": "prj_1", "meta": { "githubPrId": "101", "githubCommitRef": "feature-a" } }
+  ],
+  "pagination": { "count": 2, "next": 1793000000000, "prev": null }
+}

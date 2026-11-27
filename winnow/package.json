@@ -1,0 +1,40 @@
+{
+  "name": "@chaffbroom/winnow",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Chaffbroom Winnow: Find and delete orphaned preview environments (Neon, Supabase, Vercel, Fly.io, Railway, Cloudflare) by PR state and age.",
+  "type": "module",
+  "license": "FSL-1.1-ALv2",
+  "engines": {
+    "node": ">=20"
+  },
+  "main": "./lib/index.js",
+  "types": "./lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    }
+  },
+  "bin": {
+    "winnow": "./dist/cli.js"
+  },
+  "files": [
+    "lib",
+    "dist",
+    "action.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "build:lib": "tsc -p tsconfig.build.json",
+    "build:dist": "node build.mjs",
+    "build": "npm run build:lib && npm run build:dist"
+  },
+  "dependencies": {
+    "yaml": "2.9.1"
+  },
+  "author": "Chaffbroom authors"
+}

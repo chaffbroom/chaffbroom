@@ -1,0 +1,49 @@
+# Example config. Copy to the repo root as .winnow.yml and keep only the providers you use.
+version: 1
+github:
+  repo: your-org/your-repo        # defaults to $GITHUB_REPOSITORY in Actions
+
+defaults:
+  ttl: 7d                         # delete previews older than this ("never" to disable) -- but see reap_open
+  grace_after_close: 1h           # wait this long after a PR closes/merges before reaping
+  reap_unmapped: false            # resources with no PR mapping are listed, not deleted
+  reap_open: false                # TTL never deletes a preview whose PR is still open (or whose PR state
+                                  # is unknown); true lets it. Merged/closed/missing-PR rules ignore this.
+
+protect:                          # names or git branches that are never touched
+  - main
+  - staging
+
+providers:
+  neon:
+    project_id: your-neon-project-id
+    ttl: 3d
+    branch_pattern: '^preview/(.+)$'   # Neon's Vercel integration names branches preview/<git-branch>
+
+  supabase:
+    project_ref: yourprojectref         # PR number comes from the branch's pr_number / git_branch
+
+  vercel:
+    project_id: prj_yourproject
+    team_id: team_yourteam
+    ttl: 14d                            # PR number from meta.githubPrId
+
+  fly:
+    mode: apps                          # one app per PR
+    org_slug: your-org
+    app_pattern: '^yourapp-pr-\d+$'     # required: only names matching this are in scope
+
+  railway:
+    project_id: your-railway-project-id # only ephemeral (PR) environments are listed; PR number is
+                                        # read from the environment NAME (pr_pattern) -- Railway's PR
+                                        # naming is unverified, check `winnow plan` before `apply`
+    token_kind: account                 # or "project" (uses the Project-Access-Token header)
+
+  cloudflare_pages:
+    account_id: your-account-id
+    project_name: your-pages-project
+
+  cloudflare_workers:                   # report-only: Cloudflare has no version delete API, never deleted
+    account_id: your-account-id
+    script_name: your-worker
+    ttl: 30d

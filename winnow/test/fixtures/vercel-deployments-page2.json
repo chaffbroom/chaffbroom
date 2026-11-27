@@ -1,0 +1,7 @@
+{
+  "deployments": [
+    { "uid": "dpl_pr104", "name": "web", "url": "web-pr104.vercel.app", "created": 1792800000000, "readyState": "READY", "target": null, "projectId": "prj_1", "meta": { "githubPrId": "104", "githubCommitRef": "gone-branch" } },
+    { "uid": "dpl_old", "name": "web", "url": "web-old.vercel.app", "created": 1790000000000, "readyState": "DELETED", "target": null, "projectId": "prj_1", "meta": {} }
+  ],
+  "pagination": { "count": 2, "next": null, "prev": 1793000000000 }
+}

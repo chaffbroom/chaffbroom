@@ -1,0 +1,7 @@
+{
+  "branches": [
+    { "id": "br-prev-0102", "project_id": "proj-1", "parent_id": "br-main-0001", "name": "preview/pr-102-fix-login", "created_at": "2026-10-20T10:00:00Z", "default": false, "primary": false, "protected": false },
+    { "id": "br-dev-0001", "project_id": "proj-1", "parent_id": "br-main-0001", "name": "dev-scratch", "created_at": "2026-10-25T10:00:00Z", "default": false, "primary": false, "protected": false }
+  ],
+  "pagination": {}
+}

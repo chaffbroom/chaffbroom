@@ -1,0 +1,35 @@
+# Example: copy to .github/workflows/ci.yml, or add the `cost` job to your existing PR workflow.
+# The cost job runs last (needs: all other jobs, if: always()) so the run's own jobs are finished
+# and the budget gate shows up as a check on the PR.
+name: CI
+
+on:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true      # cancelled runs are counted as waste in the comment
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: npm ci && npm test
+
+  cost:
+    needs: [test]
+    if: always()
+    runs-on: ubuntu-slim         # cheapest runner ($0.002/min)
+    permissions:
+      actions: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: chaffbroom/chaffbroom/tollbook@v0   # brand.json; pin to a release commit SHA in your own workflow
+        with:
+          mode: pr
+          budget: "5.00"            # omit to report without gating

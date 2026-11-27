@@ -1,0 +1,10 @@
+{
+  "success": true,
+  "errors": [],
+  "messages": [],
+  "result": [
+    { "id": "aaaaaaaa-1111-4111-8111-000000000001", "environment": "preview", "created_on": "2026-10-26T08:00:00Z", "url": "https://aaaaaaaa.site.pages.dev", "aliases": ["https://feature-a.site.pages.dev"], "deployment_trigger": { "type": "github:push", "metadata": { "branch": "feature-a", "commit_hash": "abc123" } } },
+    { "id": "bbbbbbbb-2222-4222-8222-000000000002", "environment": "preview", "created_on": "2026-10-22T08:00:00Z", "url": "https://bbbbbbbb.site.pages.dev", "aliases": null, "deployment_trigger": { "type": "github:push", "metadata": { "branch": "orphan-branch", "commit_hash": "def456" } } }
+  ],
+  "result_info": { "page": 1, "per_page": 25, "count": 2, "total_count": 2, "total_pages": 1 }
+}

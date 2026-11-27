@@ -25,7 +25,7 @@
     "node": ">=20"
   },
   "bin": {
-    "chaffbroom": "./dist/chaffbroom.js"
+    "chaffbroom": "dist/chaffbroom.js"
   },
   "files": [
     "dist/chaffbroom.js",

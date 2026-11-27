@@ -42,7 +42,7 @@ describe('npm pack, then run from the tarball', () => {
     expect(pkg.dependencies).toBeUndefined();
     expect(pkg.license).toBe('FSL-1.1-ALv2');
     expect(pkg.engines.node).toBe('>=20');
-    expect(pkg.bin).toEqual({ [BRAND.bin]: './dist/chaffbroom.js' });
+    expect(pkg.bin).toEqual({ [BRAND.bin]: 'dist/chaffbroom.js' });
     expect(pkg.repository.url).toBe(`git+${BRAND.repoUrl}.git`);
     expect(readFileSync(join(CLI, 'LICENSE'), 'utf8')).toBe(readFileSync(join(ROOT, 'LICENSE'), 'utf8'));
   });
@@ -67,4 +67,16 @@ describe('npm pack, then run from the tarball', () => {
     expect(winnowPlan.status).toBe(2); // no .winnow.yml in this project: a config error, not a crash
     expect(execFileSync('ls', ['-a', project], { encoding: 'utf8' })).not.toContain('.winnow.yml');
   });
+});
+
+describe('npm publish keeps the package as written', () => {
+  // `npm pack` leaves package.json alone, but `npm publish` "auto-corrects" it and silently drops
+  // a bin it considers invalid (it dropped './dist/chaffbroom.js' on 27 Nov 2026), which would
+  // publish a package whose `npx chaffbroom` does nothing. The dry run shows those corrections.
+  it('a publish dry run reports no corrections and keeps the bin', () => {
+    const cliDir = join(import.meta.dirname, '..');
+    const r = spawnSync('npm', ['publish', '--dry-run', '--ignore-scripts'], { cwd: cliDir, encoding: 'utf8', env: { ...process.env, npm_config_update_notifier: 'false' } });
+    const out = `${r.stdout}\n${r.stderr}`;
+    expect(out).not.toMatch(/auto-corrected|was invalid and removed/);
+  }, 60_000);
 });

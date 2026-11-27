@@ -11,7 +11,7 @@ export const BRAND = {
   /** The command (the npm bin) and the npm package name. */
   bin: "chaffbroom",
   npmName: "chaffbroom",
-  version: "0.3.0",
+  version: "0.3.1",
   repoUrl: "https://github.com/chaffbroom/chaffbroom",
   winnow: {
     displayName: "Chaffbroom Winnow",

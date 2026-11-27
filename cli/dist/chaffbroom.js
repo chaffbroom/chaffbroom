@@ -7389,8 +7389,8 @@ var BRAND = {
   sourceActionRef: "chaffbroom/chaffbroom/tollbook@v0",
   /** Default config file name, at the repository root. */
   configFile: ".tollbook.yml",
-  version: "0.3.0",
-  userAgent: "chaffbroom-tollbook/0.3.0 (+https://github.com/chaffbroom/chaffbroom/tree/main/tollbook#readme)",
+  version: "0.3.1",
+  userAgent: "chaffbroom-tollbook/0.3.1 (+https://github.com/chaffbroom/chaffbroom/tree/main/tollbook#readme)",
   /**
    * Hidden HTML comment that starts the sticky PR comment. The comment is ours only when it
    * starts with this AND was written by the identity we post as. Changing it orphans old comments.
@@ -8320,8 +8320,8 @@ var BRAND2 = {
   sourceActionRef: "chaffbroom/chaffbroom/winnow@v0",
   /** Default config file name, at the repository root. */
   configFile: ".winnow.yml",
-  version: "0.3.0",
-  userAgent: "chaffbroom-winnow/0.3.0 (+https://github.com/chaffbroom/chaffbroom/tree/main/winnow#readme)"
+  version: "0.3.1",
+  userAgent: "chaffbroom-winnow/0.3.1 (+https://github.com/chaffbroom/chaffbroom/tree/main/winnow#readme)"
 };
 
 // ../winnow/src/config.ts
@@ -9366,7 +9366,7 @@ var BRAND3 = {
   /** The command (the npm bin) and the npm package name. */
   bin: "chaffbroom",
   npmName: "chaffbroom",
-  version: "0.3.0",
+  version: "0.3.1",
   repoUrl: "https://github.com/chaffbroom/chaffbroom",
   winnow: {
     displayName: "Chaffbroom Winnow",

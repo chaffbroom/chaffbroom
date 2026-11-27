@@ -18,7 +18,7 @@
       "productName": "Chaffbroom Winnow",
       "npmName": "@chaffbroom/winnow",
       "cliName": "winnow",
-      "version": "0.3.0",
+      "version": "0.3.1",
       "description": "Find and delete orphaned preview environments (Neon, Supabase, Vercel, Fly.io, Railway, Cloudflare) by PR state and age.",
       "license": "FSL-1.1-ALv2",
       "actionRepo": "chaffbroom/winnow",
@@ -31,7 +31,7 @@
       "productName": "Chaffbroom Tollbook",
       "npmName": "@chaffbroom/tollbook",
       "cliName": "tollbook",
-      "version": "0.3.0",
+      "version": "0.3.1",
       "description": "GitHub Actions cost per PR (reruns and cancelled runs included) as a sticky comment, a weekly summary, and an optional budget gate.",
       "license": "FSL-1.1-ALv2",
       "actionRepo": "chaffbroom/tollbook",
@@ -46,7 +46,7 @@
     "dir": "cli",
     "npmName": "chaffbroom",
     "binName": "chaffbroom",
-    "version": "0.3.0",
+    "version": "0.3.1",
     "description": "Delete orphaned preview environments (Chaffbroom Winnow) and see what GitHub Actions costs per pull request (Chaffbroom Tollbook). init writes the GitHub workflows.",
     "license": "FSL-1.1-ALv2"
   }

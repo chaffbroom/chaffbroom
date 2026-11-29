@@ -22,6 +22,8 @@ Then, in Repository settings > Pipelines:
      (Issues: Write for the weekly issue), or an Atlassian API token (scopes `read:pipeline:bitbucket`,
      `read:pullrequest:bitbucket`, `write:pullrequest:bitbucket`, `read:repository:bitbucket`) together with the variable
      `BITBUCKET_EMAIL`, the account's email (not secret).
+     Name a repository access token `Chaffbroom`: its comments and issues then show Chaffbroom as
+     the author.
    - Winnow: each preview provider's token (`NEON_API_KEY`, `VERCEL_TOKEN`, ...).
    - Optional: `TOLLBOOK_BUDGET` (USD) for the budget gate; `WINNOW_MODE=apply` when Winnow's
      plan looks right; `CHAFFBROOM` to run another command than `npx --yes chaffbroom@<version>`.

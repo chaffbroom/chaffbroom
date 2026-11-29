@@ -44,7 +44,8 @@ Then:
    project access token with the `api` scope (`read_api` is enough without the MR note and the
    issue). `CI_JOB_TOKEN` cannot read other pipelines' jobs or write notes. Project and group
    access tokens need a paid tier on gitlab.com; on Free, use a personal access token (of a
-   bot account if you have one: notes are posted as its user). Winnow also needs each preview
+   bot account if you have one: notes are posted as its user). Name a project or group access
+   token `Chaffbroom`: its notes and issues then show Chaffbroom as the author. Winnow also needs each preview
    provider's token (`NEON_API_KEY`, `VERCEL_TOKEN`, ...), masked.
 2. **Schedules** (Build > Pipeline schedules): one whose description contains `tollbook`
    (weekly, e.g. `0 7 * * 1`) and one whose description contains `winnow` (daily). The jobs

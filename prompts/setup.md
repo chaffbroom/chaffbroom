@@ -9,15 +9,16 @@ Paste this into your coding agent:
 ```text
 Set up Chaffbroom (https://github.com/chaffbroom/chaffbroom) in this repository and try it.
 Chaffbroom is two free tools, source available under FSL-1.1-ALv2, that run with my own tokens and send nothing
-anywhere: Winnow finds stale preview environments, Tollbook shows what GitHub Actions costs
-per pull request.
+anywhere: Winnow finds stale preview environments, Tollbook shows what CI costs per pull
+request (merge request on GitLab) on GitHub Actions, GitLab CI and Bitbucket Pipelines.
 
 Rules:
 - Before you add or edit any file, list the files and the change, and wait for my yes.
 - Never ask me to paste a token or secret into this chat, and never print one. Use tokens
   already in the environment, or `gh auth token`. I add repository secrets myself.
 - Read only: never run winnow apply, never post a comment, never open an issue.
-- No key, account or payment is needed. Support and the org-wide report are Enterprise:
+- No key, account or payment is needed. Paid, by contact: support and
+  a hosted org-wide Tollbook report (Enterprise, coming). Contact:
   chaffbroom@sivakoza.ai. Do not try to set those up.
 
 Steps:

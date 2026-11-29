@@ -1,11 +1,15 @@
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { actionArgs, main } from '../src/action.js';
 import { BRAND } from '../src/brand.js';
+import { summarize } from '../src/cost.js';
 import { GitHub } from '../src/github.js';
 import { billingByRepo } from '../src/ops.js';
+import { DEFAULT_PRICES } from '../src/prices.js';
+import { plural, textSummary } from '../src/render.js';
 import { run } from '../src/run.js';
 import { mockFetch } from './helpers/mockFetch.js';
 import { NOW, PULL_42, REPO, run as mkRun, world } from './helpers/world.js';
@@ -138,6 +142,148 @@ describe('billing command', () => {
     expect(lines[0].grossAmount).toBeCloseTo(1.22, 6);
     expect(lines[0].netAmount).toBeCloseTo(0.62, 6);
     expect(billingByRepo([])).toEqual([]);
+  });
+
+  it('needs only --org: no --repo, no GITHUB_REPOSITORY, no clone', async () => {
+    const m = mockFetch().on('GET', 'https://api.github.com/organizations/example-org/settings/billing/usage?year=2026&month=10', { usageItems: [] });
+    const s = setup();
+    const o = await run(['billing', '--org', 'example-org'], { ...s.io, env: { GITHUB_TOKEN: 'gh-test' }, fetch: m.fetch });
+    expect(s.err).toEqual([]);
+    expect(o.code).toBe(0);
+    expect(s.out[0]).toBe('GitHub billing usage report, Actions minutes, example-org:');
+    expect(m.calls.map((c) => c.url)).toEqual(['https://api.github.com/organizations/example-org/settings/billing/usage?year=2026&month=10']);
+  });
+});
+
+describe('weekly: PRs whose runs GitHub no longer links', () => {
+  const GH = 'https://api.github.com/repos/example-org/shop';
+  const t = (d: string) => `2026-10-${d}Z`;
+  // GitHub empties pull_requests once a PR is merged or its branch deleted (and for fork PRs).
+  const runs = [
+    mkRun({ id: 2001, name: 'CI', pull_requests: [], head_branch: 'feat-a', created_at: t('25T10:00:00') }),
+    mkRun({ id: 2002, name: 'CI', pull_requests: [], head_branch: 'feat-a', head_repository: { full_name: 'someone/shop' }, created_at: t('25T11:00:00') }),
+    mkRun({ id: 2003, name: 'CI', event: 'push', pull_requests: [], head_branch: 'feat-a', created_at: t('25T12:00:00') }),
+    mkRun({ id: 2004, name: 'CI', pull_requests: [{ number: 50 }], head_branch: 'feat-b', created_at: t('25T13:00:00') }),
+  ];
+  const job = (run_id: number, min: number) => ({ id: run_id * 10, run_id, run_attempt: 1, name: 'test', status: 'completed', conclusion: 'success', started_at: t('25T10:00:00'), completed_at: new Date(Date.parse(t('25T10:00:00')) + min * 60_000).toISOString(), labels: ['ubuntu-latest'] });
+  const pull = (number: number, ref: string, repo: string, created: string, updated: string) => ({ number, title: '', state: 'closed', head: { ref, sha: 'x', repo: { full_name: repo } }, base: { ref: 'main', repo: { full_name: REPO, private: true } }, created_at: created, updated_at: updated });
+  const mk = (pulls: object) =>
+    mockFetch()
+      .on('GET', /\/repos\/example-org\/shop$/, { full_name: REPO, private: true })
+      .on('GET', /\/actions\/runs\?/, (c) => ({ workflow_runs: new URL(c.url).searchParams.get('page') === '1' ? runs : [] }))
+      .on('GET', /\/actions\/runs\/\d+\/jobs\?/, (c) => {
+        const id = Number(/runs\/(\d+)\/jobs/.exec(c.url)![1]);
+        return { jobs: [job(id, id - 2000)] };
+      })
+      .on('GET', `${GH}/pulls?`, pulls);
+
+  it('names them by head branch and head repo, as pr mode does, and costs them', async () => {
+    const m = mk([
+      pull(43, 'feat-a', REPO, t('26T09:00:00'), t('26T10:00:00')), // opened after run 2001: not its PR
+      pull(42, 'feat-a', REPO, t('24T09:00:00'), t('25T15:00:00')),
+      pull(9, 'feat-a', 'someone/shop', t('24T09:00:00'), t('25T15:00:00')),
+      pull(1, 'feat-a', REPO, t('01T09:00:00'), t('02T09:00:00')), // not updated in the window
+    ]);
+    const s = setup();
+    const o = await run(['weekly', '-f', 'json'], { ...s.io, fetch: m.fetch });
+    expect(o.code).toBe(0);
+    const w = JSON.parse(s.out[0]!);
+    expect(w.prs.map((p: { number: number; runs: number }) => [p.number, p.runs])).toEqual([[50, 1], [9, 1], [42, 1]]);
+    const list = new URL(m.calls.find((c) => c.url.includes('/pulls?'))!.url);
+    expect(Object.fromEntries(list.searchParams)).toMatchObject({ state: 'all', sort: 'updated', direction: 'desc' });
+    expect(w.totals.warnings).toEqual([]);
+  });
+
+  it('text output lists the PRs too', async () => {
+    const s = setup();
+    await run(['weekly'], { ...s.io, fetch: mk([pull(42, 'feat-a', REPO, t('24T09:00:00'), t('25T15:00:00'))]).fetch });
+    expect(s.out).toContain('  PR #42: $0.01 over 1 run');
+  });
+
+  it('a token that cannot read pull requests leaves them out with a warning, and the summary still runs', async () => {
+    const s = setup();
+    const o = await run(['weekly', '-f', 'json'], { ...s.io, fetch: mk({ status: 403, body: { message: 'Resource not accessible by integration' } }).fetch });
+    expect(o.code).toBe(0);
+    const w = JSON.parse(s.out[0]!);
+    expect(w.prs.map((p: { number: number }) => p.number)).toEqual([50]);
+    expect(w.totals.warnings[0]).toMatch(/^PRs of merged or deleted branches not listed/);
+  });
+
+  it('asks for pull requests only when a run has lost its link', async () => {
+    const m = world();
+    await run(['weekly'], { ...setup().io, fetch: m.fetch });
+    expect(m.calls.some((c) => c.url.includes('/pulls?'))).toBe(false);
+  });
+});
+
+describe('repository from the clone', () => {
+  it('without --repo or GITHUB_REPOSITORY it takes owner/name from the github.com origin', async () => {
+    const s = setup();
+    execFileSync('git', ['init', '-q'], { cwd: s.dir });
+    execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/example-org/shop.git'], { cwd: s.dir });
+    const m = world();
+    const o = await run(['pr', '--pr', '42'], { ...s.io, env: { GITHUB_TOKEN: 'gh-test' }, fetch: m.fetch });
+    expect(o.code).toBe(0);
+    expect(m.calls[0]!.url).toBe('https://api.github.com/repos/example-org/shop/pulls/42');
+  });
+
+  it('--repo and GITHUB_REPOSITORY still win over the origin', async () => {
+    const s = setup();
+    execFileSync('git', ['init', '-q'], { cwd: s.dir });
+    execFileSync('git', ['remote', 'add', 'origin', 'git@github.com:other/thing.git'], { cwd: s.dir });
+    const m = world();
+    expect((await run(['pr', '--pr', '42'], { ...s.io, fetch: m.fetch })).code).toBe(0);
+    expect(m.calls[0]!.url).toContain('/repos/example-org/shop/');
+  });
+
+  it('with no origin it still says how to name the repository', async () => {
+    const s = setup();
+    expect((await run(['pr', '--pr', '42'], { ...s.io, env: {}, fetch: world().fetch })).code).toBe(2);
+    expect(s.err[0]).toMatch(/repository unknown: pass --repo owner\/name, set GITHUB_REPOSITORY, or run it in a clone/);
+  });
+});
+
+describe('--format json errors', () => {
+  it('are one JSON object on stdout, with the text on stderr', async () => {
+    const s = setup();
+    const o = await run(['pr', '--pr', '42', '-f', 'json'], { ...s.io, env: {}, fetch: world().fetch });
+    expect(o.code).toBe(2);
+    expect(JSON.parse(s.out[0]!)).toEqual({ error: { kind: 'config', message: expect.stringMatching(/^config error: repository unknown/) }, code: 2 });
+    expect(s.err[0]).toMatch(/^config error: repository unknown/);
+  });
+
+  it('cover usage errors and API errors too, in each spelling of the flag', async () => {
+    for (const argv of [['pr', '--bogus', '--format', 'json'], ['pr', '--format=json', '--bogus'], ['nope', '-f', 'json']]) {
+      const s = setup();
+      expect((await run(argv, { ...s.io, fetch: world().fetch })).code).toBe(2);
+      const e = JSON.parse(s.out[0]!);
+      expect(e.error.kind).toBe('usage');
+      expect(e.error.message).not.toContain('\n');
+    }
+    const s = setup();
+    expect((await run(['pr', '--pr', '404', '-f', 'json'], { ...s.io, fetch: world().fetch })).code).toBe(1);
+    expect(JSON.parse(s.out[0]!).error.kind).toBe('error');
+  });
+
+  it('text format errors stay text only', async () => {
+    const s = setup();
+    await run(['pr', '--pr', '42'], { ...s.io, env: {}, fetch: world().fetch });
+    expect(s.out).toEqual([]);
+  });
+});
+
+describe('text output', () => {
+  it('says "1 run", not "1 runs"', () => {
+    const one = { ...summarize([], { table: DEFAULT_PRICES, runnerMap: {}, isPublic: false }), runs: 1 };
+    expect(textSummary(one)).toMatch(/ · 1 run · /);
+    expect(plural(2, 'run')).toBe('2 runs');
+  });
+
+  it('shows failed-run cost when there is some, as the PR comment and JSON do', () => {
+    const s = summarize([], { table: DEFAULT_PRICES, runnerMap: {}, isPublic: false });
+    expect(textSummary(s)).not.toContain('failed');
+    s.byBucket.failed.micros = 250_000;
+    expect(textSummary(s).split('\n')[0]).toContain(' · failed runs $0.25');
   });
 });
 

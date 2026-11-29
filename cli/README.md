@@ -18,11 +18,17 @@ Writes, into the repository you run it in:
 - `.winnow.yml`: the Winnow config, with only the preview providers the repository shows
   (`vercel.json`, `fly.toml`, `railway.json`, `supabase/config.toml`, `wrangler.toml`, Neon in
   `package.json`), or the ones you name with `--provider`.
-- `.github/workflows/winnow.yml`: nightly and on PR close, with `uses: chaffbroom/winnow@v0`.
-  It starts in plan mode: it lists, it deletes nothing, until you set `WINNOW_MODE: apply`.
-- `.github/workflows/tollbook-pr.yml`: the sticky PR cost comment, after each workflow that
-  runs on your pull requests, with `uses: chaffbroom/tollbook@v0`.
-- `.github/workflows/tollbook-weekly.yml`: the Monday summary.
+- `.github/workflows/winnow.yml` ("Chaffbroom Winnow"): nightly and on PR close. It starts in
+  plan mode: it lists, it deletes nothing, until you set `WINNOW_MODE: apply`.
+- `.github/workflows/tollbook-pr.yml` ("Chaffbroom Tollbook PR"): the sticky PR cost comment,
+  after each workflow that runs when a pull request is opened or pushed to. A workflow that runs
+  on pull requests only when they close is left out (name it with `--pr-workflow` to cost it).
+- `.github/workflows/tollbook-weekly.yml` ("Chaffbroom Tollbook weekly"): the Monday summary.
+
+Each workflow pins the Action to the full commit of the release this package came with, with the
+version in a comment: `uses: chaffbroom/tollbook@<commit> # v0.x.y`. To take every 0.x release
+as it comes out instead, change it to `@v0`. Nothing runs until the files are on your default
+branch: GitHub starts scheduled, `workflow_run` and manually run workflows only from there.
 
 It shows every file first and writes only with `--yes` (`--dry-run` never writes). A file that
 exists and differs is kept unless you add `--force`. It never asks for a token and never

@@ -28,7 +28,7 @@ Tollbook needs no secret. Try both locally first:
 
 ```sh
 npx chaffbroom winnow plan                                        # lists orphans, deletes nothing
-GITHUB_TOKEN=$(gh auth token) npx chaffbroom tollbook weekly --repo owner/name
+GITHUB_TOKEN=$(gh auth token) npx chaffbroom tollbook weekly    # in a clone: the repo is its origin
 ```
 
 Winnow reads each provider's token from the environment (`NEON_API_KEY`, `VERCEL_TOKEN`, ...);
@@ -40,15 +40,24 @@ take the same commands and flags as each product's CLI.
 ## GitHub Actions
 
 ```yaml
-- uses: chaffbroom/winnow@v0     # GitHub Marketplace: one Action per repository
-- uses: chaffbroom/tollbook@v0
+- uses: chaffbroom/winnow@<commit SHA of a release> # v0.x.y   (GitHub Marketplace: one Action per repository)
+- uses: chaffbroom/tollbook@<commit SHA of a release> # v0.x.y
 ```
 
+`npx chaffbroom init` writes these lines pinned to the full commit of the latest release, with
+the version in a comment (the form Dependabot and Renovate update), so a moved tag cannot change
+what runs in your CI. The commit of each release is on its tag in
+[chaffbroom/winnow](https://github.com/chaffbroom/winnow/tags) and
+[chaffbroom/tollbook](https://github.com/chaffbroom/tollbook/tags). If you would rather take
+every 0.x release as it comes out, use `@v0` (`uses: chaffbroom/winnow@v0`), a tag that moves.
 The same Actions also run from their folders here, as `uses: chaffbroom/chaffbroom/winnow@v0`
-and `uses: chaffbroom/chaffbroom/tollbook@v0`; both refs run the same code. Pin to a release
-commit SHA if you prefer. Workflows to copy by hand:
-[`winnow/examples/workflows/`](winnow/examples/workflows/) and
-[`tollbook/examples/workflows/`](tollbook/examples/workflows/); run Winnow in `plan` first.
+and `uses: chaffbroom/chaffbroom/tollbook@v0`; both run the same code. Workflows to copy by
+hand: [`winnow/examples/workflows/`](winnow/examples/workflows/) and
+[`tollbook/examples/workflows/`](tollbook/examples/workflows/). Winnow's starts in `plan`.
+
+Nothing runs before the workflows are on your default branch: GitHub starts scheduled,
+`workflow_run` and manually run workflows only from there. After the merge, the next pull request
+gets the cost comment.
 
 **What you pay, to others, not to us:** the GitHub Actions minutes these jobs use (free on
 public repositories; billed by GitHub on private ones; a Tollbook cost job is a minute or two on

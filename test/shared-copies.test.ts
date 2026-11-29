@@ -12,6 +12,10 @@ describe('copied helpers', () => {
     expect(readFileSync(join(ROOT, 'tollbook/src/markdown.ts'), 'utf8')).toBe(readFileSync(join(ROOT, 'winnow/src/markdown.ts'), 'utf8'));
   });
 
+  it('winnow/src/git.ts and tollbook/src/git.ts are identical (the npm package uses the tollbook copy)', () => {
+    expect(readFileSync(join(ROOT, 'tollbook/src/git.ts'), 'utf8')).toBe(readFileSync(join(ROOT, 'winnow/src/git.ts'), 'utf8'));
+  });
+
   it('the copy behaves like the original: no HTML comments, no mentions, no table breaks', () => {
     expect(mdText('<!-- x --> @org/team | [a](b)')).toBe('&lt;\\!-- x --&gt; @\u200Borg/team \\| \\[a\\]\\(b\\)');
     expect(mdCode('a`b')).toBe('``a`b``');

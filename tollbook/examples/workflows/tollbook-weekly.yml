@@ -10,6 +10,7 @@ permissions:
   actions: read
   contents: read
   issues: write
+  pull-requests: read           # to name the PRs of merged branches
 
 jobs:
   summary:

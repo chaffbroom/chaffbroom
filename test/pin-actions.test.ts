@@ -1,0 +1,85 @@
+// scripts/pin-actions.mjs: the npm package can only pin an Action release that exists. It reads
+// the v<version> tag of each Action repo (local bare repos here; no network) into brand.json,
+// and --check (the Release workflow) fails when a pin is not that tag's commit.
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+const ROOT = join(import.meta.dirname, '..');
+const SCRIPT = join(ROOT, 'scripts', 'pin-actions.mjs');
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd, encoding: 'utf8' }).trim();
+
+/** Bare repos <base>winnow.git and <base>tollbook.git, each with v<version> (lightweight or annotated) and v0. */
+function world(version: string) {
+  const dir = mkdtempSync(join(tmpdir(), 'cb-pin-'));
+  const commits: Record<string, string> = {};
+  for (const slug of ['winnow', 'tollbook']) {
+    const work = join(dir, `${slug}-work`);
+    execFileSync('git', ['init', '-q', work]);
+    writeFileSync(join(work, 'action.yml'), `name: ${slug}\n`);
+    git(work, 'add', '-A');
+    git(work, 'commit', '-q', '-m', 'one');
+    commits[slug] = git(work, 'rev-parse', 'HEAD');
+    if (slug === 'winnow') git(work, 'tag', `v${version}`);
+    else git(work, 'tag', '-a', '-m', 'annotated', `v${version}`);
+    git(work, 'tag', 'v0');
+    execFileSync('git', ['clone', '-q', '--bare', work, join(dir, `${slug}.git`)]);
+  }
+  const brand = JSON.parse(readFileSync(join(ROOT, 'brand.json'), 'utf8'));
+  for (const p of Object.values(brand.products) as { version: string }[]) p.version = version;
+  const brandPath = join(dir, 'brand.json');
+  writeFileSync(brandPath, JSON.stringify(brand, null, 2) + '\n');
+  return { base: `${dir}/`, brandPath, commits };
+}
+
+const pin = (w: { base: string; brandPath: string }, ...extra: string[]) =>
+  spawnSync(process.execPath, [SCRIPT, '--repo-base', w.base, '--brand', w.brandPath, ...extra], { encoding: 'utf8' });
+
+describe('pin-actions', () => {
+  it('writes the commit of each v<version> tag (annotated tags peeled), then --check passes', () => {
+    const w = world('9.8.7');
+    expect(pin(w, '--check').status, 'the pins still name the old release').toBe(1);
+    const r = pin(w);
+    expect(r.stderr).toBe('');
+    expect(r.status).toBe(0);
+    const brand = JSON.parse(readFileSync(w.brandPath, 'utf8'));
+    expect(brand.products.winnow.actionPin).toEqual({ version: '9.8.7', commit: w.commits.winnow });
+    expect(brand.products.tollbook.actionPin).toEqual({ version: '9.8.7', commit: w.commits.tollbook });
+    const check = pin(w, '--check');
+    expect(check.status).toBe(0);
+    expect(check.stdout).toContain(`chaffbroom/tollbook@${w.commits.tollbook} # v9.8.7: pinned`);
+  });
+
+  it('refuses when an Action repo has no tag for the version: publish the Action repos first', () => {
+    const w = world('1.2.3');
+    const brand = JSON.parse(readFileSync(w.brandPath, 'utf8'));
+    brand.products.tollbook.version = '1.2.4';
+    writeFileSync(w.brandPath, JSON.stringify(brand, null, 2) + '\n');
+    const before = readFileSync(w.brandPath, 'utf8');
+    const r = pin(w);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('chaffbroom/tollbook has no tag v1.2.4: publish the Action repos first');
+    expect(readFileSync(w.brandPath, 'utf8'), 'nothing written').toBe(before);
+  });
+
+  it('--check fails on a pin that is not the tag commit', () => {
+    const w = world('2.0.0');
+    expect(pin(w).status).toBe(0);
+    const brand = JSON.parse(readFileSync(w.brandPath, 'utf8'));
+    brand.products.winnow.actionPin.commit = 'f'.repeat(40);
+    writeFileSync(w.brandPath, JSON.stringify(brand, null, 2) + '\n');
+    const r = pin(w, '--check');
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain(`winnow.actionPin is 2.0.0 ${'f'.repeat(40)}, but chaffbroom/winnow@v2.0.0 is ${w.commits.winnow}`);
+  });
+
+  it('the Release workflow runs --check before it publishes', () => {
+    const wf = readFileSync(join(ROOT, '.github', 'workflows', 'release.yml'), 'utf8');
+    const check = wf.indexOf('node scripts/pin-actions.mjs --check');
+    expect(check).toBeGreaterThan(-1);
+    expect(check).toBeLessThan(wf.indexOf('npm publish'));
+  });
+});

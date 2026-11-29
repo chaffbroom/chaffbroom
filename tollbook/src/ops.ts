@@ -1,6 +1,6 @@
 import { BRAND } from './brand.js';
 import type { CicostConfig } from './config.js';
-import { cacheInfo, summarize, weekly, type CostSummary, type NetEstimate, type RunInput, type WeeklySummary } from './cost.js';
+import { cacheInfo, prsForUnlinkedRuns, summarize, weekly, type CostSummary, type NetEstimate, type RunInput, type WeeklySummary } from './cost.js';
 import type { BillingUsageItem, GitHub, GhPull } from './github.js';
 import { oneLine } from './markdown.js';
 import type { PriceTable, PricingContext } from './prices.js';
@@ -60,7 +60,20 @@ export async function weeklyReport(
   const runs = await gh.listRunsCreatedSince(sinceDate, config.maxRuns);
   const inputs = await collectJobs(gh, runs);
   const pricing: PricingContext = { table, runnerMap: config.runnerMap, isPublic: opts.isPublic };
-  return weekly(inputs, pricing, sinceDate, opts.now.toISOString().slice(0, 10), config.ignoreWorkflows);
+  // GitHub empties a run's pull_requests once its PR is merged or the branch deleted: find
+  // those PRs by head branch, as `pr` mode does. Only asked when such a run exists.
+  let prByRun = new Map<number, number>();
+  let warning: string | undefined;
+  if (runs.some((r) => !r.pull_requests?.length && r.event.startsWith('pull_request') && r.event !== 'pull_request_target')) {
+    try {
+      prByRun = prsForUnlinkedRuns(runs, await gh.listPullsUpdatedSince(sinceDate, 1000));
+    } catch (e) {
+      warning = `PRs of merged or deleted branches not listed (could not read pull requests: ${oneLine((e as Error).message).slice(0, 200)})`;
+    }
+  }
+  const w = weekly(inputs, pricing, sinceDate, opts.now.toISOString().slice(0, 10), config.ignoreWorkflows, prByRun);
+  if (warning) w.totals.warnings.push(warning);
+  return w;
 }
 
 export interface BillingRepoLine {

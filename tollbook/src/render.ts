@@ -59,7 +59,7 @@ export function prComment(s: CostSummary, o: PrCommentOptions): string {
     `### ${BRAND.displayName}: ${usd(s.totalMicros)} for this PR`,
     ...netLine(s),
     '',
-    `${s.runs} workflow runs · ${s.minutes} billable minutes · ${s.rerunRuns} rerun${s.rerunRuns === 1 ? '' : 's'} · ${s.cancelledRuns} cancelled`,
+    `${plural(s.runs, 'workflow run')} · ${s.minutes} billable minutes · ${s.rerunRuns} rerun${s.rerunRuns === 1 ? '' : 's'} · ${s.cancelledRuns} cancelled`,
     '',
     `**Waste:** ${usd(waste)} (reruns ${usd(s.byBucket.rerun.micros)} / ${s.byBucket.rerun.minutes} min, cancelled ${usd(s.byBucket.cancelled.micros)} / ${s.byBucket.cancelled.minutes} min)` +
       (s.byBucket.failed.micros ? ` · failed runs ${usd(s.byBucket.failed.micros)}` : ''),
@@ -98,7 +98,7 @@ export function weeklyMarkdown(w: WeeklySummary, table: PriceTable, top = 5): st
   const lines = [
     `### ${BRAND.displayName}: weekly summary ${w.since} to ${w.until}`,
     '',
-    `**${usd(t.totalMicros)}** across ${t.runs} runs, ${t.minutes} billable minutes.`,
+    `**${usd(t.totalMicros)}** across ${plural(t.runs, 'run')}, ${t.minutes} billable minutes.`,
     ...netLine(t),
     '',
     `**Rerun waste: ${usd(t.byBucket.rerun.micros)}** (${t.byBucket.rerun.minutes} min) · cancelled: ${usd(t.byBucket.cancelled.micros)} (${t.byBucket.cancelled.minutes} min) · failed: ${usd(t.byBucket.failed.micros)}`,
@@ -125,9 +125,15 @@ export function weeklyMarkdown(w: WeeklySummary, table: PriceTable, top = 5): st
   return lines.join('\n');
 }
 
+/** "1 run", "2 runs". */
+export function plural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? '' : 's'}`;
+}
+
 export function textSummary(s: CostSummary): string {
   const lines = [
-    `total ${usd(s.totalMicros)} · ${s.minutes} min · ${s.runs} runs · rerun waste ${usd(s.byBucket.rerun.micros)} · cancelled ${usd(s.byBucket.cancelled.micros)}` +
+    `total ${usd(s.totalMicros)} · ${s.minutes} min · ${plural(s.runs, 'run')} · rerun waste ${usd(s.byBucket.rerun.micros)} · cancelled ${usd(s.byBucket.cancelled.micros)}` +
+      (s.byBucket.failed.micros ? ` · failed runs ${usd(s.byBucket.failed.micros)}` : '') +
       (s.net ? ` · ≈ net ${usd(s.net.micros)} (${(s.net.factor * 100).toFixed(0)}% of list, ${s.net.month})` : ''),
   ];
   // Log lines: oneLine() so a hostile workflow/job name cannot start a line with a ::command::.

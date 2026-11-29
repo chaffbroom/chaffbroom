@@ -6,11 +6,21 @@ A release ships three things from one version number:
   [`.github/workflows/release.yml`](.github/workflows/release.yml) when a version tag is pushed,
   with npm trusted publishing (no token) and provenance;
 - the two Marketplace Action repositories, `chaffbroom/winnow` and `chaffbroom/tollbook`
-  (`uses: chaffbroom/winnow@v0`), each holding one root `action.yml`, its bundle, README,
-  LICENSE and examples;
+  (`uses: chaffbroom/winnow@<commit> # v0.3.2`, or the moving `@v0`), each holding one root
+  `action.yml`, its bundle, README, LICENSE and examples;
 - this repository's own `v0` tag, so `uses: chaffbroom/chaffbroom/winnow@v0` keeps working.
 
 Tags are lightweight (`git tag v0.3.0`, no `-a`), so no tagger name goes public.
+
+**Why the order matters.** The workflows `npx chaffbroom init` writes pin each Action to the
+full commit of its release tag (`uses: chaffbroom/tollbook@<commit> # v0.3.2`). That commit only
+exists once the Action repos are published, and it goes into the npm package (brand.json
+`actionPin`, written into `cli/templates/*.yml` and `cli/src/brand.ts` by `npm run brand:sync`).
+So the Action repos go out first, the pin is recorded, and only then is the npm version tagged.
+The Action repos' trees hold no pin (READMEs and examples show a placeholder and `@v0`), so
+recording the pin does not change them. The Release workflow runs
+`node scripts/pin-actions.mjs --check` and stops if the pin is not the commit of this
+version's tag in each Action repo.
 
 ## One-time setup (the owner)
 
@@ -51,26 +61,35 @@ Tags are lightweight (`git tag v0.3.0`, no `-a`), so no tagger name goes public.
    npm run brand:sync && npm install && npm run all
    ```
 
-   Commit, including the rebuilt `dist/` bundles.
-2. **Publish this repository's tree** (the maintainers' publishing tools; dry run first).
-3. **Tag and push** the version, and move `v0` to it:
+   Commit, including the rebuilt `dist/` bundles. `actionPin` still names the last release.
+2. **Action repositories.** Run the action-repo publish script from the maintainers'
+   publishing tools: `tools/publish-actions.sh` (a dry run: cut, check, commit in a temp
+   clone), then `tools/publish-actions.sh --apply`. It commits each repository's tree as
+   `Chaffbroom <noreply@chaffbroom.dev>`, tags the version and moves `v0`.
+3. **Pin.** Record the commit of each new tag, then rebuild and commit:
+
+   ```sh
+   node scripts/pin-actions.mjs          # reads v<version> in each Action repo with git ls-remote
+   npm run brand:sync && npm run all     # init's templates and the npm bundle now pin those commits
+   node scripts/pin-actions.mjs --check
+   ```
+4. **Publish this repository's tree** (the maintainers' publishing tools; dry run first).
+5. **Tag and push** the version in this repository, and move `v0` to it:
 
    ```sh
    git tag v0.3.0 && git push origin v0.3.0
    git tag -f v0 v0.3.0 && git push -f origin v0
    ```
 
-   The version tag starts the Release workflow: every suite, the build, a check that the
-   committed bundles are current, then `npm publish --provenance`. If that version is on npm
-   already (the first one, published by hand), it says so and publishes nothing. `v0` does
-   not start it.
-4. **Action repositories.** Run the action-repo publish script from the maintainers'
-   publishing tools: `tools/publish-actions.sh` (a dry run: cut, check, commit in a temp
-   clone), then `tools/publish-actions.sh --apply`. It commits each repository's tree as
-   `Chaffbroom <noreply@chaffbroom.dev>`, tags the version and moves `v0`.
-5. **Marketplace.** In each Action repository, draft a release at the new version tag with
+   The version tag starts the Release workflow: the pin check, every suite, the build, a check
+   that the committed bundles are current, then `npm publish --provenance`. If that version is
+   on npm already (the first one, published by hand), it says so and publishes nothing. `v0`
+   does not start it.
+6. **Marketplace.** In each Action repository, draft a release at the new version tag with
    "Publish this Action to the GitHub Marketplace" ticked. Marketplace lists a version only
    from a release.
 
-Check: `npm view chaffbroom version`, the provenance badge on npmjs.com, and a workflow with
-`uses: chaffbroom/winnow@v0` in a test repository.
+Check: `npm view chaffbroom version`, the provenance badge on npmjs.com, and
+`npx chaffbroom@<version> init --dry-run` in a scratch git repository: its `uses:` lines name
+the commits of the `v<version>` tags (`git ls-remote https://github.com/chaffbroom/tollbook
+refs/tags/v<version>`).

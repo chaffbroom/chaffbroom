@@ -60,7 +60,7 @@ describe('npm pack, then run from the tarball', () => {
     writeFileSync(join(project, 'fly.toml'), 'app = "x"\n');
     const dry = npx('init', '--dry-run');
     expect(dry.status, dry.stderr).toBe(0);
-    expect(dry.stdout).toContain(`uses: ${BRAND.winnow.actionRef}`);
+    expect(dry.stdout).toContain(`uses: ${BRAND.winnow.pinnedRef} # v${BRAND.winnow.pinnedVersion}`);
     expect(dry.stdout).toContain('gh secret set FLY_API_TOKEN');
     expect(dry.stdout).toContain('Dry run: nothing was written.');
     const winnowPlan = npx('winnow', 'plan', '-p', 'vercel');

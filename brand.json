@@ -1,5 +1,5 @@
 {
-  "_comment": "Single source of every brand string in the Chaffbroom suite: suite 'Chaffbroom', products 'Chaffbroom Winnow' (preview-environment cleanup) and 'Chaffbroom Tollbook' (Actions cost per PR), GitHub org 'chaffbroom', public repo chaffbroom/chaffbroom, site https://chaffbroom.dev. Edit here, then run `npm run brand:sync` at the suite root: it rewrites the generated block in each product's src/brand.ts, each action.yml (name, description, author), the `uses:` refs in examples/workflows/*.yml, each package.json (name, version, description, license, author, bin), the `uses:` refs in cli/templates/*.yml, cli/src/brand.ts and cli/package.json, and each product's one-line LICENSE pointer. Prose (README.md, docs/) is not rewritten: grep for the old value after a rename. `npm run brand:check` (and test/brand.test.ts) fails when a generated file drifts or a brand literal appears in src/ outside brand.ts. actionRef is the Marketplace repo (chaffbroom/<product>, cut by tools/cut-public-repo.sh); sourceActionRef is the same Action from its folder in chaffbroom/chaffbroom, which keeps working.",
+  "_comment": "Single source of every brand string in the Chaffbroom suite: suite 'Chaffbroom', products 'Chaffbroom Winnow' (preview-environment cleanup) and 'Chaffbroom Tollbook' (Actions cost per PR), GitHub org 'chaffbroom', public repo chaffbroom/chaffbroom, site https://chaffbroom.dev. Edit here, then run `npm run brand:sync` at the suite root: it rewrites the generated block in each product's src/brand.ts, each action.yml (name, description, author), the `uses:` refs in examples/workflows/*.yml, each package.json (name, version, description, license, author, bin), the `uses:` refs in cli/templates/*.yml, cli/src/brand.ts and cli/package.json, and each product's one-line LICENSE pointer. Prose (README.md, docs/) is not rewritten: grep for the old value after a rename. `npm run brand:check` (and test/brand.test.ts) fails when a generated file drifts or a brand literal appears in src/ outside brand.ts. actionRef is the Marketplace repo (chaffbroom/<product>, cut by tools/cut-public-repo.sh); sourceActionRef is the same Action from its folder in chaffbroom/chaffbroom, which keeps working. actionPin is the commit of the actionRepo's v<version> tag that the workflows `chaffbroom init` writes pin to (`uses: <actionRepo>@<commit> # v<version>`); a release sets it with `node scripts/pin-actions.mjs` after the Action repos are published (RELEASING.md), and the Release workflow checks it with --check.",
   "suite": {
     "name": "Chaffbroom",
     "slug": "chaffbroom",
@@ -18,12 +18,16 @@
       "productName": "Chaffbroom Winnow",
       "npmName": "@chaffbroom/winnow",
       "cliName": "winnow",
-      "version": "0.3.1",
+      "version": "0.3.2",
       "description": "Find and delete orphaned preview environments (Neon, Supabase, Vercel, Fly.io, Railway, Cloudflare) by PR state and age.",
       "license": "FSL-1.1-ALv2",
       "actionRepo": "chaffbroom/winnow",
       "actionRef": "chaffbroom/winnow@v0",
       "sourceActionRef": "chaffbroom/chaffbroom/winnow@v0",
+      "actionPin": {
+        "version": "0.3.2",
+        "commit": "76ac2825f14cc3083bd99a73e1a92abdaf2eff84"
+      },
       "configFile": ".winnow.yml"
     },
     "tollbook": {
@@ -31,12 +35,16 @@
       "productName": "Chaffbroom Tollbook",
       "npmName": "@chaffbroom/tollbook",
       "cliName": "tollbook",
-      "version": "0.3.1",
+      "version": "0.3.2",
       "description": "GitHub Actions cost per PR (reruns and cancelled runs included) as a sticky comment, a weekly summary, and an optional budget gate.",
       "license": "FSL-1.1-ALv2",
       "actionRepo": "chaffbroom/tollbook",
       "actionRef": "chaffbroom/tollbook@v0",
       "sourceActionRef": "chaffbroom/chaffbroom/tollbook@v0",
+      "actionPin": {
+        "version": "0.3.2",
+        "commit": "b4c3a0abdcffb03fdf6777365f9b4e9ca6ca9924"
+      },
       "configFile": ".tollbook.yml",
       "commentMarker": "<!-- chaffbroom-tollbook:sticky -->",
       "weeklyIssueLabel": "tollbook"
@@ -46,7 +54,7 @@
     "dir": "cli",
     "npmName": "chaffbroom",
     "binName": "chaffbroom",
-    "version": "0.3.1",
+    "version": "0.3.2",
     "description": "Delete orphaned preview environments (Chaffbroom Winnow) and see what GitHub Actions costs per pull request (Chaffbroom Tollbook). init writes the GitHub workflows.",
     "license": "FSL-1.1-ALv2"
   }

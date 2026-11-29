@@ -7391,8 +7391,8 @@ var BRAND = {
   sourceActionRef: "chaffbroom/chaffbroom/winnow@v0",
   /** Default config file name, at the repository root. */
   configFile: ".winnow.yml",
-  version: "0.3.1",
-  userAgent: "chaffbroom-winnow/0.3.1 (+https://github.com/chaffbroom/chaffbroom/tree/main/winnow#readme)"
+  version: "0.3.2",
+  userAgent: "chaffbroom-winnow/0.3.2 (+https://github.com/chaffbroom/chaffbroom/tree/main/winnow#readme)"
 };
 
 // src/config.ts
@@ -7509,6 +7509,17 @@ function requireEnv(env, name, provider) {
   const v = env[name];
   if (!v) throw new MissingTokenError(`environment variable ${name} is not set (${provider} skipped; the other providers still ran)`);
   return v;
+}
+
+// src/git.ts
+import { execFileSync } from "node:child_process";
+function githubRepo(dir) {
+  try {
+    const url = execFileSync("git", ["-C", dir, "config", "--get", "remote.origin.url"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    return /github\.com[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(url)?.[1];
+  } catch {
+    return void 0;
+  }
 }
 
 // src/markdown.ts
@@ -8329,7 +8340,7 @@ Usage:
 
 Options:
   -c, --config <path>      Config file (default ${BRAND.configFile})
-  -f, --format <fmt>       text | markdown | json (default text)
+  -f, --format <fmt>       text | markdown | json (default text); with json, errors are JSON too
       --pr <number>        Only resources mapped to this PR (for the on-close workflow)
   -p, --provider <id>      Limit to provider(s); repeatable. One of: ${PROVIDER_IDS.join(", ")}
       --show-kept          Also list resources that are kept
@@ -8343,10 +8354,19 @@ Tokens are read from the environment: GITHUB_TOKEN, NEON_API_KEY, SUPABASE_ACCES
 VERCEL_TOKEN, FLY_API_TOKEN, RAILWAY_TOKEN, CLOUDFLARE_API_TOKEN (each overridable with token_env).
 A provider whose token is missing is skipped and reported; the others still run (exit 1).
 Docs: ${BRAND.docsUrl}`;
+function wantsJson(argv) {
+  return argv.some((a, i) => a === "--format=json" || a === "-fjson" || (a === "--format" || a === "-f") && argv[i + 1] === "json");
+}
 async function run(argv, io = {}) {
   const out = io.stdout ?? ((s) => process.stdout.write(s + "\n"));
   const err = io.stderr ?? ((s) => process.stderr.write(s + "\n"));
   const outcome = { code: 0, orphans: 0, toDelete: 0, deleted: 0, failed: 0, markdown: "", providerErrors: 0 };
+  const json = wantsJson(argv);
+  const fail = (code, message, kind = code === 2 ? "usage" : "error") => {
+    if (json) out(JSON.stringify({ error: { kind, message: oneLine(message.split("\n\n")[0] ?? message) }, code }));
+    err(message);
+    return { ...outcome, code };
+  };
   let args;
   try {
     args = parseArgs({
@@ -8367,45 +8387,44 @@ async function run(argv, io = {}) {
       }
     });
   } catch (e) {
-    err(`${e.message}
+    return fail(2, `${e.message}
 
 ${HELP}`);
-    return { ...outcome, code: 2 };
   }
   const { values, positionals } = args;
   if (values.help) return out(HELP), outcome;
   if (values.version) return out(BRAND.version), outcome;
   const command = positionals[0] ?? "plan";
   if (command !== "plan" && command !== "apply") {
-    err(`unknown command "${command}"
+    return fail(2, `unknown command "${command}"
 
 ${HELP}`);
-    return { ...outcome, code: 2 };
   }
   const format = values.format ?? "text";
   if (!["text", "markdown", "json"].includes(format)) {
-    err(`--format must be text, markdown or json`);
-    return { ...outcome, code: 2 };
+    return fail(2, `--format must be text, markdown or json`);
   }
   if (command === "apply" && !values.yes) {
-    err('apply deletes resources; re-run with --yes to confirm (run "plan" first to review).');
-    return { ...outcome, code: 2 };
+    return fail(2, 'apply deletes resources; re-run with --yes to confirm (run "plan" first to review).');
   }
   const providers = values.provider ?? [];
   for (const p of providers) {
     if (!PROVIDER_IDS.includes(p)) {
-      err(`unknown provider "${p}"`);
-      return { ...outcome, code: 2 };
+      return fail(2, `unknown provider "${p}"`);
     }
   }
   const pr = values.pr !== void 0 ? Number(values.pr) : void 0;
   if (pr !== void 0 && !Number.isInteger(pr)) {
-    err("--pr must be a number");
-    return { ...outcome, code: 2 };
+    return fail(2, "--pr must be a number");
   }
   try {
     const env = io.env ?? process.env;
-    const config = await loadConfig(resolve(io.cwd ?? process.cwd(), values.config ?? BRAND.configFile), env);
+    const cwd = io.cwd ?? process.cwd();
+    const config = await loadConfig(resolve(cwd, values.config ?? BRAND.configFile), env);
+    if (!config.repo) {
+      const [owner, name] = (githubRepo(cwd) ?? "").split("/");
+      if (owner && name) config.repo = { owner, name };
+    }
     const reapOpen = values["reap-open"] ? true : void 0;
     const p = await plan({ config, env, fetch: io.fetch, now: io.now, pr, providers, reapOpen });
     outcome.providerErrors = p.errors.length;
@@ -8425,8 +8444,7 @@ ${HELP}`);
     return outcome;
   } catch (e) {
     const msg = oneLine(e.message);
-    err(e instanceof ConfigError ? `config error: ${msg}` : `error: ${msg}`);
-    return { ...outcome, code: e instanceof ConfigError ? 2 : 1 };
+    return e instanceof ConfigError ? fail(2, `config error: ${msg}`, "config") : fail(1, `error: ${msg}`);
   }
 }
 

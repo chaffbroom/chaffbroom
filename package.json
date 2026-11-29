@@ -1,6 +1,6 @@
 {
   "name": "chaffbroom-suite",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "private": true,
   "description": "Chaffbroom: Chaffbroom Winnow and Chaffbroom Tollbook, two free GitHub Actions for the cost and clutter pull requests leave behind, and the chaffbroom npm package that runs both.",
   "license": "FSL-1.1-ALv2",

@@ -48,8 +48,8 @@ describe('init', () => {
       expect(r.out).toContain(`create    ${f}`);
       expect(r.out).toContain(`--- ${f}`);
     }
-    expect(r.out).toContain(`uses: ${BRAND.winnow.actionRef}`);
-    expect(r.out).toContain(`uses: ${BRAND.tollbook.actionRef}`);
+    expect(r.out).toContain(`uses: ${BRAND.winnow.pinnedRef}`);
+    expect(r.out).toContain(`uses: ${BRAND.tollbook.pinnedRef}`);
     expect(r.out).toContain('Nothing written yet. To write these files: npx chaffbroom init --yes');
     expect(existsSync(join(dir, '.winnow.yml'))).toBe(false);
     expect(listing(dir)).toEqual(['ci.yml']);
@@ -70,12 +70,12 @@ describe('init', () => {
     expect(r.code, r.err).toBe(0);
     expect(listing(dir)).toEqual(['ci.yml', 'tollbook-pr.yml', 'tollbook-weekly.yml', 'winnow.yml']);
     const winnow = readFileSync(join(dir, '.github/workflows/winnow.yml'), 'utf8');
-    expect(winnow).toContain(`uses: ${BRAND.winnow.actionRef}`);
+    expect(winnow).toContain(`uses: ${BRAND.winnow.pinnedRef}`);
     expect(winnow).toContain('WINNOW_MODE: plan');
     expect([...winnow.matchAll(/secrets\.(\w+)/g)].map((m) => m[1])).toEqual(['VERCEL_TOKEN', 'FLY_API_TOKEN']);
     const pr = parse(readFileSync(join(dir, '.github/workflows/tollbook-pr.yml'), 'utf8'));
     expect(pr.on.workflow_run.workflows).toEqual(['CI']);
-    expect(pr.jobs.cost.steps[1].uses).toBe(BRAND.tollbook.actionRef);
+    expect(pr.jobs.cost.steps[1].uses).toBe(BRAND.tollbook.pinnedRef);
     const config = readFileSync(join(dir, '.winnow.yml'), 'utf8');
     const parsed = parseConfig(config);
     expect(Object.keys(parsed.providers).sort()).toEqual(['fly', 'vercel']);
@@ -111,7 +111,7 @@ describe('init', () => {
     expect(r.out).toContain('unchanged .winnow.yml');
     r = await run(dir, '--yes', '--only', 'winnow', '--force');
     expect(r.out).toContain('overwrite .github/workflows/winnow.yml');
-    expect(readFileSync(join(dir, '.github/workflows/winnow.yml'), 'utf8')).toContain(BRAND.winnow.actionRef);
+    expect(readFileSync(join(dir, '.github/workflows/winnow.yml'), 'utf8')).toContain(BRAND.winnow.pinnedRef);
   });
 
   it('--provider overrides detection; no provider skips Winnow; no PR workflow skips the PR cost file', async () => {
@@ -151,6 +151,56 @@ describe('init', () => {
     expect(prWorkflows(dir)).toEqual(['CI', '.github/workflows/lint.yaml']);
   });
 
+  it('a workflow that runs on pull requests only when one closes is not costed, and init says so', async () => {
+    const dir = repo({
+      '.github/workflows/ci.yml': ciWorkflow,
+      '.github/workflows/sweep.yml': 'name: sweep\non:\n  schedule:\n    - cron: "0 * * * *"\n  pull_request:\n    types: [closed]\njobs: {}\n',
+      '.github/workflows/labels.yml': 'name: Labels\non:\n  pull_request_target:\n    types: [labeled]\njobs: {}\n',
+      '.github/workflows/sync.yml': 'name: Sync\non:\n  pull_request:\n    types: [closed, synchronize]\njobs: {}\n',
+      '.github/workflows/one.yml': 'name: One\non:\n  pull_request:\n    types: opened\njobs: {}\n',
+    });
+    expect(prWorkflows(dir)).toEqual(['CI', 'One', 'Sync']);
+    const r = await run(dir, '--dry-run', '--only', 'tollbook');
+    expect(r.out).toContain('Workflows Tollbook costs: CI, One, Sync');
+    expect(r.out).toContain('Not costed: Labels, sweep (no run when a PR is opened or pushed to');
+    // Named by hand, it is costed anyway, with no note.
+    const named = await run(dir, '--dry-run', '--only', 'tollbook', '--pr-workflow', 'sweep');
+    expect(named.out).toContain('Workflows Tollbook costs: sweep');
+    expect(named.out).not.toContain('Not costed');
+  });
+
+  it('pins each Action to the full commit of a release, with the version in a comment, and names @v0 as the opt-in', async () => {
+    const dir = repo({ '.github/workflows/ci.yml': ciWorkflow });
+    const r = await run(dir, '--yes', '--provider', 'vercel');
+    expect(r.code).toBe(0);
+    for (const [f, p] of [['winnow.yml', BRAND.winnow], ['tollbook-pr.yml', BRAND.tollbook], ['tollbook-weekly.yml', BRAND.tollbook]] as const) {
+      const text = readFileSync(join(dir, '.github/workflows', f), 'utf8');
+      const uses = [...text.matchAll(/^\s+- uses: (\S+)(.*)$/gm)].filter((m) => !m[1]!.startsWith('actions/'));
+      expect(uses.map((m) => m[1])).toEqual([p.pinnedRef]);
+      expect(uses[0]![1]).toMatch(new RegExp(`^${p.actionRepo}@[0-9a-f]{40}$`));
+      expect(uses[0]![2]).toBe(` # v${p.pinnedVersion}`);
+      expect(text).not.toContain(`uses: ${p.actionRef}`);
+      expect(text).toContain('@v0');
+    }
+    expect(r.out).toContain(`pin ${BRAND.winnow.actionRepo} to the commit of v${BRAND.winnow.pinnedVersion} and ${BRAND.tollbook.actionRepo} to the commit of v${BRAND.tollbook.pinnedVersion}`);
+    expect(r.out).toContain(`use ${BRAND.winnow.actionRef} or ${BRAND.tollbook.actionRef} instead`);
+  });
+
+  it('names its workflows under the product names, so they group in the Actions list', async () => {
+    const dir = repo({ '.github/workflows/ci.yml': ciWorkflow });
+    await run(dir, '--yes', '--provider', 'vercel');
+    const name = (f: string) => parse(readFileSync(join(dir, '.github/workflows', f), 'utf8')).name;
+    expect([name('winnow.yml'), name('tollbook-pr.yml'), name('tollbook-weekly.yml')]).toEqual([BRAND.winnow.displayName, `${BRAND.tollbook.displayName} PR`, `${BRAND.tollbook.displayName} weekly`]);
+  });
+
+  it('says that nothing runs until the files are on the default branch, and how to see the weekly summary then', async () => {
+    const dir = repo({ '.github/workflows/ci.yml': ciWorkflow });
+    const r = await run(dir, '--dry-run');
+    expect(r.out).toContain('merge them into your default branch. Nothing runs before that');
+    expect(r.out).toContain('only from the default branch');
+    expect(r.out).toContain('gh workflow run tollbook-weekly.yml --repo acme/shop');
+  });
+
   it('the Winnow config keeps the example header and only the chosen blocks', () => {
     const text = winnowConfig(['railway']);
     expect(Object.keys(parseConfig(text).providers)).toEqual(['railway']);
@@ -171,7 +221,7 @@ describe.skipIf(!has('actionlint'))('the workflows init writes pass actionlint a
     }
     for (const f of listing(dir)) {
       const path = join(dir, '.github', 'workflows', f);
-      writeFileSync(path, readFileSync(path, 'utf8').replace(`uses: ${BRAND.winnow.actionRef}`, 'uses: ./winnow').replace(`uses: ${BRAND.tollbook.actionRef}`, 'uses: ./tollbook'));
+      writeFileSync(path, readFileSync(path, 'utf8').replace(`uses: ${BRAND.winnow.pinnedRef}`, 'uses: ./winnow').replace(`uses: ${BRAND.tollbook.pinnedRef}`, 'uses: ./tollbook'));
     }
     let lint = spawnSync('actionlint', ['-no-color'], { cwd: dir, encoding: 'utf8' });
     expect(lint.stdout + lint.stderr).toBe('');

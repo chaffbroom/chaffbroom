@@ -4,7 +4,7 @@ export { loadConfig, parseConfig, ConfigError, DEFAULT_CONFIG } from './config.j
 export type { CicostConfig } from './config.js';
 export { DEFAULT_PRICES, loadPriceTable, priceRunner, toMicros } from './prices.js';
 export type { PriceTable, PricingContext, RunnerPrice, SkuPrice } from './prices.js';
-export { billableMinutes, cacheInfo, costJobs, summarize, weekly, workflowName } from './cost.js';
+export { billableMinutes, cacheInfo, costJobs, prsForUnlinkedRuns, summarize, weekly, workflowName } from './cost.js';
 export type { Bucket, CostSummary, JobCost, JobLine, RunInput, WeeklySummary, WorkflowLine } from './cost.js';
 export { GitHub } from './github.js';
 export type { GhJob, GhRun, GhPull, BillingUsageItem } from './github.js';

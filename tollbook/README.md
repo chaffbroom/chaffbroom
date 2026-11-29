@@ -33,6 +33,11 @@ There is no per-PR billing data from GitHub, so cost is rebuilt from the Actions
   `labels`, `runner_group_name`, `started_at`, `completed_at`, `run_attempt`, `conclusion`.
 - `GET /repos/{o}/{r}/actions/caches?ref=refs/pull/{n}/merge`: cache entries, size and last use.
   The API does **not** expose cache hits or misses, and the comment says so.
+- Weekly: `GET /repos/{o}/{r}/actions/runs?created=>=<date>`, and, only when some `pull_request`
+  run there has an empty `pull_requests` (GitHub empties it once the PR is merged or its branch
+  deleted), `GET /repos/{o}/{r}/pulls?state=all&sort=updated` to find its PR by head branch and
+  head repo, the same rule as for one PR. Without `pull-requests: read` those PRs are left out
+  with a warning.
 
 Each job is billed at `ceil(minutes) × rate(SKU)`, where the SKU comes from the job's runner
 labels. Every job lands in exactly one bucket:
@@ -101,8 +106,11 @@ npx chaffbroom tollbook billing --org my-org    # GitHub's per-repo Actions spen
 npx chaffbroom tollbook prices                  # the price table, with its source and date
 ```
 
-`--repo` defaults to `$GITHUB_REPOSITORY`. `--pr` defaults to the PR in `$GITHUB_EVENT_PATH`
-(`pull_request` or `workflow_run` events). Exit codes: 0 ok, 1 over budget or API error, 2 usage error.
+`--repo` defaults to `$GITHUB_REPOSITORY`, else the github.com `origin` of the clone you run it
+in; `billing` needs only `--org`. `--pr` defaults to the PR in `$GITHUB_EVENT_PATH`
+(`pull_request` or `workflow_run` events). Exit codes: 0 ok, 1 over budget or API error, 2 usage
+error. With `--format json`, an error is one JSON object on stdout too:
+`{"error": {"kind": "usage" | "config" | "error", "message": "..."}, "code": 2}`.
 `--comment-author LOGIN` names the identity the comment is posted as; `--net` adds the net
 estimate.
 
@@ -143,10 +151,13 @@ workflow finishes, but that run does not show as a check on the PR), or re-run t
 ## GitHub Action
 
 ```yaml
-- uses: chaffbroom/tollbook@v0   # the GitHub Marketplace repo
+- uses: chaffbroom/tollbook@<commit SHA of a release> # v0.x.y   (the GitHub Marketplace repo)
 ```
 
-`uses: chaffbroom/chaffbroom/tollbook@v0` (this folder of the source repo) runs the same code.
+Pin the full commit of a release tag ([tags](https://github.com/chaffbroom/tollbook/tags)), as
+`npx chaffbroom init` does, so a moved tag cannot change what runs. `@v0` instead takes every
+0.x release as it comes out. `uses: chaffbroom/chaffbroom/tollbook@v0` (this folder of the source
+repo) runs the same code. Workflows run only once they are on your default branch.
 `npx chaffbroom init` writes a `workflow_run` workflow for the PR comment and the weekly one.
 By hand:
 
@@ -154,7 +165,8 @@ By hand:
   the PR workflow (`needs:` the others, `if: always()`), so the budget gate shows up as a PR check.
   Needs `actions: read` and `pull-requests: write`.
 - [`examples/workflows/tollbook-weekly.yml`](examples/workflows/tollbook-weekly.yml): Monday summary
-  to the job summary and, optionally, an issue (`issues: write`).
+  to the job summary and, optionally, an issue (`issues: write`). `pull-requests: read` lets it
+  name the PRs whose branches were merged or deleted (GitHub unlinks their runs).
 
 Inputs include `comment-author` and `net` (see `action.yml`). Outputs: `cost-usd`, `waste-usd`, `net-usd`,
 `over-budget`, `issue-url`. Bundled entry `dist/index.js`, `node24`.

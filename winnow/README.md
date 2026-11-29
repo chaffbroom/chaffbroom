@@ -120,6 +120,9 @@ npx chaffbroom winnow plan --fail-on-orphans    # exit 1 if anything is deletabl
 ```
 
 Exit codes: 0 ok, 1 provider/delete errors (or orphans with `--fail-on-orphans`), 2 usage or config error.
+The repository is `github.repo`, else `$GITHUB_REPOSITORY`, else the github.com `origin` of the
+clone you run it in. With `--format json`, an error is one JSON object on stdout too:
+`{"error": {"kind": "usage" | "config" | "error", "message": "..."}, "code": 2}`.
 A provider whose token is missing, or that fails to list, is a **per-provider error**: it is
 reported (`error: vercel: environment variable VERCEL_TOKEN is not set (vercel skipped; the other
 providers still ran)`), every other provider still runs (and `apply` still deletes their orphans),
@@ -129,13 +132,17 @@ missing `project_id`) stop the run with exit 2. `--max-deletes N` caps a run.
 ## GitHub Action
 
 ```yaml
-- uses: chaffbroom/winnow@v0   # the GitHub Marketplace repo
+- uses: chaffbroom/winnow@<commit SHA of a release> # v0.x.y   (the GitHub Marketplace repo)
 ```
 
-`uses: chaffbroom/chaffbroom/winnow@v0` (this folder of the source repo) runs the same code.
+Pin the full commit of a release tag ([tags](https://github.com/chaffbroom/winnow/tags)), as
+`npx chaffbroom init` does, so a moved tag cannot change what runs. `@v0` instead takes every
+0.x release as it comes out. `uses: chaffbroom/chaffbroom/winnow@v0` (this folder of the source
+repo) runs the same code. Workflows run only once they are on your default branch.
 `npx chaffbroom init` writes a workflow that starts in plan mode. By hand:
-[`examples/workflows/winnow.yml`](examples/workflows/winnow.yml): nightly scheduled sweep
-(`apply`), plus a `pull_request: closed` job that reaps only that PR's previews. The job summary
+[`examples/workflows/winnow.yml`](examples/workflows/winnow.yml), the same workflow: a nightly
+sweep, plus a run on `pull_request: closed` for only that PR's previews, in plan mode until you
+set `WINNOW_MODE: apply`. The job summary
 always gets the markdown table; outputs are `orphans`, `to-delete`, `deleted`, `failed`,
 `provider-errors`. Inputs include `reap-open` (default `false`).
 `dist/index.js` is the bundled entry (`runs.using: node24`; Node 20 was removed from runners

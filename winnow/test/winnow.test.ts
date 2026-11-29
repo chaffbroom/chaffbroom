@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -191,5 +192,35 @@ describe('CLI', () => {
     expect(o.code).toBe(2);
     expect(s.err[0]).toMatch(/config error: unknown provider "heroku"/);
     expect(readFileSync(join(s.dir, 'bad.yml'), 'utf8')).toContain('heroku');
+  });
+
+  it('with --format json, errors are one JSON object on stdout too (text on stderr)', async () => {
+    const s = setup();
+    const o = await run(['plan', '-c', 'missing.yml', '--format', 'json'], { ...s.io, fetch: world().fetch });
+    expect(o.code).toBe(2);
+    expect(JSON.parse(s.out[0]!)).toEqual({ error: { kind: 'config', message: expect.stringMatching(/^config error: config file not found/) }, code: 2 });
+    expect(s.err[0]).toMatch(/^config error: config file not found/);
+    for (const argv of [['apply', '-f', 'json'], ['plan', '--bogus', '--format=json'], ['plan', '-p', 'heroku', '-f', 'json']]) {
+      const t = setup();
+      expect((await run(argv, { ...t.io, fetch: world().fetch })).code).toBe(2);
+      expect(JSON.parse(t.out[0]!).error.kind).toBe('usage');
+    }
+    const t = setup();
+    await run(['plan', '-c', 'missing.yml'], { ...t.io, fetch: world().fetch });
+    expect(t.out).toEqual([]); // text format: text only
+  });
+
+  it('without github.repo or GITHUB_REPOSITORY, the repository is the github.com origin of the clone', async () => {
+    const s = setup();
+    writeFileSync(join(s.dir, '.winnow.yml'), CONFIG_YAML.replace(/^github:\n {2}repo: .*\n/m, ''));
+    execFileSync('git', ['init', '-q'], { cwd: s.dir });
+    execFileSync('git', ['remote', 'add', 'origin', 'git@github.com:example-org/shop.git'], { cwd: s.dir });
+    const m = world();
+    const env: NodeJS.ProcessEnv = { ...ENV };
+    delete env.GITHUB_REPOSITORY;
+    const o = await run(['plan'], { ...s.io, env, fetch: m.fetch });
+    expect(o.code).toBe(0);
+    expect(o.toDelete).toBe(5);
+    expect(m.calls.some((c) => c.url.startsWith('https://api.github.com/repos/example-org/shop/pulls/'))).toBe(true);
   });
 });

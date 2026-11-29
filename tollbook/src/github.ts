@@ -7,6 +7,8 @@ export interface GhPull {
   state: 'open' | 'closed';
   head: { ref: string; sha: string; repo: { full_name: string } | null };
   base: { ref: string; repo: { full_name: string; private: boolean } };
+  created_at?: string;
+  updated_at?: string;
 }
 
 export interface GhRun {
@@ -141,6 +143,21 @@ export class GitHub {
         !(run.pull_requests?.length)
       );
     });
+  }
+
+  /**
+   * Pull requests of any state updated on or after `sinceDate` (YYYY-MM-DD), newest first. A PR
+   * that ran a workflow in the window was updated in it too, so this finds every one of them.
+   */
+  async listPullsUpdatedSince(sinceDate: string, max: number): Promise<GhPull[]> {
+    const out: GhPull[] = [];
+    for (let page = 1; out.length < max; page++) {
+      const items = (await this.get<GhPull[]>(this.url('/pulls', { state: 'all', sort: 'updated', direction: 'desc', per_page: 100, page }))) ?? [];
+      const recent = items.filter((p) => !p.updated_at || p.updated_at.slice(0, 10) >= sinceDate);
+      out.push(...recent);
+      if (items.length < 100 || recent.length < items.length) break;
+    }
+    return out.slice(0, max);
   }
 
   listRunsCreatedSince(sinceDate: string, max: number): Promise<GhRun[]> {

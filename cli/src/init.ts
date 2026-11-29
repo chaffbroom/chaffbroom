@@ -4,7 +4,7 @@
  * secret and never writes one: it prints the `gh secret set` lines for the provider tokens,
  * and `gh` asks for each value itself.
  */
-import { execFileSync } from 'node:child_process';
+import { githubRepo } from '../../tollbook/src/git.js';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { inspect, safeWrite } from './safe-write.js';
 import { join, resolve } from 'node:path';
@@ -92,9 +92,24 @@ export function detectProviders(dir: string): { id: ProviderId; why: string }[] 
 
 /** Names of the workflows that run on pull requests (what workflow_run matches on). */
 export function prWorkflows(dir: string): string[] {
+  return scanPrWorkflows(dir).names;
+}
+
+/** The pull_request activity types that mean "code was pushed to an open PR". */
+const PUSH_TYPES = ['opened', 'synchronize', 'reopened'];
+
+/**
+ * Each workflow under .github/workflows that runs when a PR is opened or pushed to (the runs a
+ * PR cost comment is about), and the ones left out because their pull_request triggers have
+ * only other types, such as `types: [closed]`. A workflow like that would start the PR cost
+ * workflow for nothing on each of its other runs (a schedule, say) and report only after the
+ * PR closed. No `types:` means GitHub's default: opened, synchronize and reopened.
+ */
+export function scanPrWorkflows(dir: string): { names: string[]; skipped: string[] } {
   const wf = join(dir, WORKFLOWS);
-  if (!existsSync(wf)) return [];
   const names: string[] = [];
+  const skipped: string[] = [];
+  if (!existsSync(wf)) return { names, skipped };
   for (const f of readdirSync(wf).sort()) {
     if (!/\.ya?ml$/.test(f) || ['tollbook-pr.yml', 'tollbook-weekly.yml', 'winnow.yml'].includes(f)) continue;
     let doc: unknown;
@@ -105,23 +120,23 @@ export function prWorkflows(dir: string): string[] {
     }
     if (!doc || typeof doc !== 'object') continue;
     const on = (doc as Record<string, unknown>).on;
-    const events = typeof on === 'string' ? [on] : Array.isArray(on) ? on : on && typeof on === 'object' ? Object.keys(on) : [];
-    if (!events.some((e) => e === 'pull_request' || e === 'pull_request_target')) continue;
+    const triggers: [string, unknown][] =
+      typeof on === 'string' ? [[on, null]] : Array.isArray(on) ? on.map((e) => [String(e), null]) : on && typeof on === 'object' ? Object.entries(on) : [];
+    const pr = triggers.filter(([e]) => e === 'pull_request' || e === 'pull_request_target');
+    if (!pr.length) continue;
     const name = (doc as Record<string, unknown>).name;
-    names.push(typeof name === 'string' && name.trim() ? name.trim() : `${WORKFLOWS}/${f}`.replaceAll('\\', '/'));
+    const label = typeof name === 'string' && name.trim() ? name.trim() : `${WORKFLOWS}/${f}`.replaceAll('\\', '/');
+    const onPush = pr.some(([, cfg]) => {
+      const types = cfg && typeof cfg === 'object' ? (cfg as Record<string, unknown>).types : undefined;
+      const list = typeof types === 'string' ? [types] : Array.isArray(types) ? types.map(String) : undefined;
+      return !list || list.some((t) => PUSH_TYPES.includes(t));
+    });
+    (onPush ? names : skipped).push(label);
   }
-  return names;
+  return { names, skipped };
 }
 
-/** owner/name from the origin remote, when it is on github.com. */
-export function githubRepo(dir: string): string | undefined {
-  try {
-    const url = execFileSync('git', ['-C', dir, 'config', '--get', 'remote.origin.url'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-    return /github\.com[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(url)?.[1];
-  } catch {
-    return undefined;
-  }
-}
+export { githubRepo };
 
 /** The example Winnow config with only the chosen providers' blocks. */
 export function winnowConfig(providers: ProviderId[], repo?: string): string {
@@ -246,12 +261,16 @@ export async function init(argv: string[], io: InitIO = {}): Promise<number> {
   }
   if (doTollbook) {
     const named = (v['pr-workflow'] ?? []).map((w) => w.trim()).filter(Boolean);
-    const workflows = named.length ? named : prWorkflows(dir);
+    const scan = scanPrWorkflows(dir);
+    const workflows = named.length ? named : scan.names;
+    if (!named.length && scan.skipped.length) {
+      out(`Not costed: ${scan.skipped.join(', ')} (no run when a PR is opened or pushed to, e.g. only on close). --pr-workflow NAME costs one anyway.`);
+    }
     if (workflows.length) {
       out(`Workflows Tollbook costs: ${workflows.join(', ')}`);
       files.push(plan(dir, join(WORKFLOWS, 'tollbook-pr.yml'), tollbookPrWorkflow(workflows), force));
     } else {
-      out('Tollbook: no workflow here runs on pull_request, so the PR cost comment is skipped. Name one with --pr-workflow.');
+      out('Tollbook: no workflow here runs when a pull request is opened or pushed to, so the PR cost comment is skipped. Name one with --pr-workflow.');
     }
     files.push(plan(dir, join(WORKFLOWS, 'tollbook-weekly.yml'), tollbookWeeklyWorkflow(), force));
   }
@@ -301,7 +320,18 @@ export async function init(argv: string[], io: InitIO = {}): Promise<number> {
     out(`     Winnow runs in plan mode (it lists, it deletes nothing) until you set WINNOW_MODE: apply in ${join(WORKFLOWS, 'winnow.yml')}.`);
   }
   if (doTollbook) out(`  ${step++}. Tollbook needs no secret: it uses the workflow's GITHUB_TOKEN.`);
-  out(`  ${step++}. Commit the files and push.`);
+  out(`  ${step++}. Commit the files, push, and merge them into your default branch. Nothing runs before that:`);
+  out(`     GitHub starts scheduled, workflow_run and manually run workflows only from the default branch,`);
+  out(`     so the pull request that adds these files gets no cost comment and no cleanup run.`);
+  if (doTollbook) {
+    out(`     After the merge, the next pull request gets the cost comment. To see the weekly summary at once:`);
+    out(`       gh workflow run tollbook-weekly.yml${repo ? ` --repo ${repo}` : ''}`);
+  }
+  const pins = [...(doWinnow && providers.length ? [BRAND.winnow] : []), ...(doTollbook ? [BRAND.tollbook] : [])];
+  if (pins.length) {
+    out(`The workflows pin ${pins.map((p) => `${p.actionRepo} to the commit of v${p.pinnedVersion}`).join(' and ')}, so a moved tag cannot change`);
+    out(`what runs. To take every 0.x release without editing, use ${pins.map((p) => p.actionRef).join(' or ')} instead.`);
+  }
   out(`Docs: ${BRAND.winnow.docsUrl}  ${BRAND.tollbook.docsUrl}`);
   return 0;
 }

@@ -33,8 +33,10 @@ Steps:
    the wrong providers, run it again with --provider <id>. After my yes, run the same
    command with --yes instead of --dry-run, and show me the `gh secret set` lines it prints;
    I run those myself. Say that the jobs use GitHub Actions minutes, which GitHub bills on
-   private repositories.
-4. Once I have filled in the ids in .winnow.yml, run
+   private repositories, and that nothing runs until the files are merged into the default
+   branch.
+4. If init found no preview provider, Winnow is skipped: say so and stop here. Otherwise,
+   once I have filled in the ids in .winnow.yml, run
    npx chaffbroom winnow plan --format json
    and report what would be deleted, and which providers were skipped for a missing token.
 ```

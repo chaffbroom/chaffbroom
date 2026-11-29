@@ -1,4 +1,4 @@
-import type { GhCache, GhJob, GhRun } from './github.js';
+import type { GhCache, GhJob, GhPull, GhRun } from './github.js';
 import { priceRunner, type PricingContext, type RunnerPrice } from './prices.js';
 
 /**
@@ -233,7 +233,35 @@ export interface WeeklySummary {
   prs: PrLine[];
 }
 
-export function weekly(inputs: RunInput[], pricing: PricingContext, since: string, until: string, ignoreWorkflows: string[] = []): WeeklySummary {
+/**
+ * The PR of each pull_request run whose `pull_requests` GitHub has emptied (it does so once the
+ * PR is merged or its branch deleted, and for fork PRs). The same rule as `pr` mode
+ * (GitHub.listRunsForPull): same head branch, and same head repository when both are known.
+ * When a branch had more than one PR, the run goes to the newest PR opened before it started.
+ */
+export function prsForUnlinkedRuns(runs: GhRun[], pulls: GhPull[]): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const run of runs) {
+    if (run.pull_requests?.length || !run.event.startsWith('pull_request') || run.event === 'pull_request_target' || !run.head_branch) continue;
+    const repo = run.head_repository?.full_name;
+    const match = pulls
+      .filter((p) => p.head.ref === run.head_branch && (!repo || !p.head.repo || p.head.repo.full_name === repo))
+      .filter((p) => !p.created_at || p.created_at <= run.created_at)
+      .sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))[0];
+    if (match) out.set(run.id, match.number);
+  }
+  return out;
+}
+
+export function weekly(
+  inputs: RunInput[],
+  pricing: PricingContext,
+  since: string,
+  until: string,
+  ignoreWorkflows: string[] = [],
+  /** Run id to PR number for runs GitHub no longer links to their PR (prsForUnlinkedRuns). */
+  prByRun: ReadonlyMap<number, number> = new Map(),
+): WeeklySummary {
   const kept = inputs.filter((i) => !ignoreWorkflows.includes(workflowName(i.run)));
   const totals = summarize(kept, pricing);
   const wfs = new Map<string, WorkflowLine>();
@@ -251,7 +279,8 @@ export function weekly(inputs: RunInput[], pricing: PricingContext, since: strin
       if (j.bucket === 'cancelled') w.cancelledMicros += j.micros;
     }
     wfs.set(name, w);
-    for (const pr of input.run.pull_requests ?? []) {
+    const linked = input.run.pull_requests?.length ? input.run.pull_requests : prByRun.has(input.run.id) ? [{ number: prByRun.get(input.run.id)! }] : [];
+    for (const pr of linked) {
       const p = prs.get(pr.number) ?? { number: pr.number, micros: 0, runs: 0 };
       p.micros += runMicros;
       p.runs++;

@@ -4,7 +4,7 @@
 #
 # For a budget gate that shows as a check on the PR, add the `cost` job to your PR workflow
 # instead: see examples/workflows/tollbook-pr.yml in the Chaffbroom repository.
-name: PR cost
+name: Chaffbroom Tollbook PR
 
 on:
   workflow_run:
@@ -27,6 +27,8 @@ jobs:
     runs-on: ubuntu-slim
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: chaffbroom/tollbook@v0   # pin to a release commit SHA if you prefer
+      # Pinned to the commit of a release, so a moved tag cannot change what runs. @v0
+      # instead takes every 0.x release as it comes out.
+      - uses: chaffbroom/tollbook@b4c3a0abdcffb03fdf6777365f9b4e9ca6ca9924 # v0.3.2
         with:
           mode: pr

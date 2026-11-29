@@ -7392,8 +7392,8 @@ var BRAND = {
   sourceActionRef: "chaffbroom/chaffbroom/tollbook@v0",
   /** Default config file name, at the repository root. */
   configFile: ".tollbook.yml",
-  version: "0.3.1",
-  userAgent: "chaffbroom-tollbook/0.3.1 (+https://github.com/chaffbroom/chaffbroom/tree/main/tollbook#readme)",
+  version: "0.3.2",
+  userAgent: "chaffbroom-tollbook/0.3.2 (+https://github.com/chaffbroom/chaffbroom/tree/main/tollbook#readme)",
   /**
    * Hidden HTML comment that starts the sticky PR comment. The comment is ours only when it
    * starts with this AND was written by the identity we post as. Changing it orphans old comments.
@@ -7442,6 +7442,17 @@ function parseConfig(text) {
 function loadConfig(path) {
   if (!existsSync(path)) return { ...DEFAULT_CONFIG };
   return parseConfig(readFileSync(path, "utf8"));
+}
+
+// src/git.ts
+import { execFileSync } from "node:child_process";
+function githubRepo(dir) {
+  try {
+    const url = execFileSync("git", ["-C", dir, "config", "--get", "remote.origin.url"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    return /github\.com[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(url)?.[1];
+  } catch {
+    return void 0;
+  }
 }
 
 // src/endpoints.ts
@@ -7550,6 +7561,20 @@ var GitHub = class {
       if (run2.pull_requests?.some((p) => p.number === pr.number)) return true;
       return run2.event.startsWith("pull_request") && run2.head_branch === pr.head.ref && (!headRepo || !run2.head_repository || run2.head_repository.full_name === headRepo) && !run2.pull_requests?.length;
     });
+  }
+  /**
+   * Pull requests of any state updated on or after `sinceDate` (YYYY-MM-DD), newest first. A PR
+   * that ran a workflow in the window was updated in it too, so this finds every one of them.
+   */
+  async listPullsUpdatedSince(sinceDate, max) {
+    const out = [];
+    for (let page = 1; out.length < max; page++) {
+      const items = await this.get(this.url("/pulls", { state: "all", sort: "updated", direction: "desc", per_page: 100, page })) ?? [];
+      const recent = items.filter((p) => !p.updated_at || p.updated_at.slice(0, 10) >= sinceDate);
+      out.push(...recent);
+      if (items.length < 100 || recent.length < items.length) break;
+    }
+    return out.slice(0, max);
   }
   listRunsCreatedSince(sinceDate, max) {
     return this.paginate("/actions/runs", { created: `>=${sinceDate}` }, (r) => r.workflow_runs, max);
@@ -7886,7 +7911,17 @@ function cacheInfo(ref, caches) {
   const last = caches.map((c) => c.last_accessed_at).filter(Boolean).sort().at(-1) ?? null;
   return { ref, entries: caches.length, bytes: caches.reduce((a, c) => a + (c.size_in_bytes ?? 0), 0), lastAccessedAt: last, hitRateAvailable: false };
 }
-function weekly(inputs, pricing, since, until, ignoreWorkflows = []) {
+function prsForUnlinkedRuns(runs, pulls) {
+  const out = /* @__PURE__ */ new Map();
+  for (const run2 of runs) {
+    if (run2.pull_requests?.length || !run2.event.startsWith("pull_request") || run2.event === "pull_request_target" || !run2.head_branch) continue;
+    const repo = run2.head_repository?.full_name;
+    const match = pulls.filter((p) => p.head.ref === run2.head_branch && (!repo || !p.head.repo || p.head.repo.full_name === repo)).filter((p) => !p.created_at || p.created_at <= run2.created_at).sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""))[0];
+    if (match) out.set(run2.id, match.number);
+  }
+  return out;
+}
+function weekly(inputs, pricing, since, until, ignoreWorkflows = [], prByRun = /* @__PURE__ */ new Map()) {
   const kept = inputs.filter((i) => !ignoreWorkflows.includes(workflowName(i.run)));
   const totals = summarize(kept, pricing);
   const wfs = /* @__PURE__ */ new Map();
@@ -7904,7 +7939,8 @@ function weekly(inputs, pricing, since, until, ignoreWorkflows = []) {
       if (j.bucket === "cancelled") w.cancelledMicros += j.micros;
     }
     wfs.set(name, w);
-    for (const pr of input.run.pull_requests ?? []) {
+    const linked = input.run.pull_requests?.length ? input.run.pull_requests : prByRun.has(input.run.id) ? [{ number: prByRun.get(input.run.id) }] : [];
+    for (const pr of linked) {
       const p = prs.get(pr.number) ?? { number: pr.number, micros: 0, runs: 0 };
       p.micros += runMicros;
       p.runs++;
@@ -7972,7 +8008,18 @@ async function weeklyReport(gh, config, table, opts) {
   const runs = await gh.listRunsCreatedSince(sinceDate, config.maxRuns);
   const inputs = await collectJobs(gh, runs);
   const pricing = { table, runnerMap: config.runnerMap, isPublic: opts.isPublic };
-  return weekly(inputs, pricing, sinceDate, opts.now.toISOString().slice(0, 10), config.ignoreWorkflows);
+  let prByRun = /* @__PURE__ */ new Map();
+  let warning;
+  if (runs.some((r) => !r.pull_requests?.length && r.event.startsWith("pull_request") && r.event !== "pull_request_target")) {
+    try {
+      prByRun = prsForUnlinkedRuns(runs, await gh.listPullsUpdatedSince(sinceDate, 1e3));
+    } catch (e) {
+      warning = `PRs of merged or deleted branches not listed (could not read pull requests: ${oneLine(e.message).slice(0, 200)})`;
+    }
+  }
+  const w = weekly(inputs, pricing, sinceDate, opts.now.toISOString().slice(0, 10), config.ignoreWorkflows, prByRun);
+  if (warning) w.totals.warnings.push(warning);
+  return w;
 }
 function billingByRepo(items) {
   const m = /* @__PURE__ */ new Map();
@@ -8047,7 +8094,7 @@ function prComment(s, o) {
     `### ${BRAND.displayName}: ${usd(s.totalMicros)} for this PR`,
     ...netLine(s),
     "",
-    `${s.runs} workflow runs \xB7 ${s.minutes} billable minutes \xB7 ${s.rerunRuns} rerun${s.rerunRuns === 1 ? "" : "s"} \xB7 ${s.cancelledRuns} cancelled`,
+    `${plural(s.runs, "workflow run")} \xB7 ${s.minutes} billable minutes \xB7 ${s.rerunRuns} rerun${s.rerunRuns === 1 ? "" : "s"} \xB7 ${s.cancelledRuns} cancelled`,
     "",
     `**Waste:** ${usd(waste)} (reruns ${usd(s.byBucket.rerun.micros)} / ${s.byBucket.rerun.minutes} min, cancelled ${usd(s.byBucket.cancelled.micros)} / ${s.byBucket.cancelled.minutes} min)` + (s.byBucket.failed.micros ? ` \xB7 failed runs ${usd(s.byBucket.failed.micros)}` : "")
   ];
@@ -8082,7 +8129,7 @@ function weeklyMarkdown(w, table, top = 5) {
   const lines = [
     `### ${BRAND.displayName}: weekly summary ${w.since} to ${w.until}`,
     "",
-    `**${usd(t.totalMicros)}** across ${t.runs} runs, ${t.minutes} billable minutes.`,
+    `**${usd(t.totalMicros)}** across ${plural(t.runs, "run")}, ${t.minutes} billable minutes.`,
     ...netLine(t),
     "",
     `**Rerun waste: ${usd(t.byBucket.rerun.micros)}** (${t.byBucket.rerun.minutes} min) \xB7 cancelled: ${usd(t.byBucket.cancelled.micros)} (${t.byBucket.cancelled.minutes} min) \xB7 failed: ${usd(t.byBucket.failed.micros)}`,
@@ -8108,9 +8155,12 @@ function weeklyMarkdown(w, table, top = 5) {
   lines.push("", `<sub>${mdText(priceFootnote(table), 1e3)}</sub>`);
   return lines.join("\n");
 }
+function plural(n, word) {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
 function textSummary(s) {
   const lines = [
-    `total ${usd(s.totalMicros)} \xB7 ${s.minutes} min \xB7 ${s.runs} runs \xB7 rerun waste ${usd(s.byBucket.rerun.micros)} \xB7 cancelled ${usd(s.byBucket.cancelled.micros)}` + (s.net ? ` \xB7 \u2248 net ${usd(s.net.micros)} (${(s.net.factor * 100).toFixed(0)}% of list, ${s.net.month})` : "")
+    `total ${usd(s.totalMicros)} \xB7 ${s.minutes} min \xB7 ${plural(s.runs, "run")} \xB7 rerun waste ${usd(s.byBucket.rerun.micros)} \xB7 cancelled ${usd(s.byBucket.cancelled.micros)}` + (s.byBucket.failed.micros ? ` \xB7 failed runs ${usd(s.byBucket.failed.micros)}` : "") + (s.net ? ` \xB7 \u2248 net ${usd(s.net.micros)} (${(s.net.factor * 100).toFixed(0)}% of list, ${s.net.month})` : "")
   ];
   for (const j of s.jobs.filter((x) => x.minutes > 0)) {
     lines.push(`  ${usd(j.micros).padStart(8)}  ${String(j.minutes).padStart(5)} min  ${oneLine(j.workflow)} / ${oneLine(j.job)}  [${oneLine(j.runner)}]`);
@@ -8129,7 +8179,7 @@ Usage:
   ${BRAND.product} prices                                   Show the price table source and date
 
 Options:
-  --repo owner/name     Default $GITHUB_REPOSITORY
+  --repo owner/name     Default $GITHUB_REPOSITORY, else the github.com origin of this clone
   --pr N                Default: PR from $GITHUB_EVENT_PATH
   --comment             Create or update the sticky PR comment
   --comment-author L    Login the comment is posted as (default: GET /user, else github-actions[bot]);
@@ -8140,10 +8190,10 @@ Options:
   --issue               Open an issue with the weekly summary
   -c, --config <path>   Default ${BRAND.configFile} (optional)
   --prices <path>       Alternative price table JSON
-  -f, --format <fmt>    text | markdown | json (default text)
+  -f, --format <fmt>    text | markdown | json (default text); with json, errors are JSON too
   -h, --help | -v, --version
 
-Needs GITHUB_TOKEN (actions: read; pull-requests: write for --comment; issues: write for --issue).
+Needs GITHUB_TOKEN (actions: read; pull-requests: write for --comment, read for weekly; issues: write for --issue).
 Docs: ${BRAND.docsUrl}`;
 function prFromEvent(env) {
   if (!env.GITHUB_EVENT_PATH) return void 0;
@@ -8155,9 +8205,18 @@ function prFromEvent(env) {
     return void 0;
   }
 }
+function wantsJson(argv) {
+  return argv.some((a, i) => a === "--format=json" || a === "-fjson" || (a === "--format" || a === "-f") && argv[i + 1] === "json");
+}
 async function run(argv, io = {}) {
   const out = io.stdout ?? ((s) => process.stdout.write(s + "\n"));
   const err = io.stderr ?? ((s) => process.stderr.write(s + "\n"));
+  const json = wantsJson(argv);
+  const fail = (code, message, kind = code === 2 ? "usage" : "error") => {
+    if (json) out(JSON.stringify({ error: { kind, message: oneLine(message.split("\n\n")[0] ?? message) }, code }));
+    err(message);
+    return { code };
+  };
   const env = io.env ?? process.env;
   const fetchFn = io.fetch ?? globalThis.fetch;
   const now = io.now ?? /* @__PURE__ */ new Date();
@@ -8187,20 +8246,16 @@ async function run(argv, io = {}) {
       }
     });
   } catch (e) {
-    err(`${e.message}
+    return fail(2, `${e.message}
 
 ${HELP}`);
-    return { code: 2 };
   }
   const { values: v, positionals } = parsed;
   if (v.help) return out(HELP), { code: 0 };
   if (v.version) return out(BRAND.version), { code: 0 };
   const command = positionals[0] ?? "pr";
   const format = v.format ?? "text";
-  if (!["text", "markdown", "json"].includes(format)) {
-    err("--format must be text, markdown or json");
-    return { code: 2 };
-  }
+  if (!["text", "markdown", "json"].includes(format)) return fail(2, "--format must be text, markdown or json");
   try {
     const cwd = io.cwd ?? process.cwd();
     const config = loadConfig(resolve(cwd, v.config ?? BRAND.configFile));
@@ -8211,9 +8266,27 @@ retrieved ${table.retrieved}, effective ${table.effective}
 ` + Object.entries(table.skus).map(([k, p]) => `  ${k.padEnd(22)} $${p.rate.toFixed(3)}/min  ${p.name}`).join("\n"));
       return { code: 0 };
     }
-    const repoStr = v.repo ?? env.GITHUB_REPOSITORY;
+    if (command === "billing") {
+      if (!v.org) throw new ConfigError("billing needs --org");
+      const gh2 = new GitHub(v.org, "", env.GITHUB_TOKEN, fetchFn);
+      const items = await gh2.billingUsage(v.org, {
+        year: v.year ? Number(v.year) : now.getUTCFullYear(),
+        month: v.month ? Number(v.month) : now.getUTCMonth() + 1
+      });
+      const lines = billingByRepo(items);
+      if (format === "json") out(JSON.stringify(lines, null, 2));
+      else {
+        out(`GitHub billing usage report, Actions minutes, ${v.org}:`);
+        for (const l of lines) out(`  ${oneLine(l.repository).padEnd(40)} ${String(Math.round(l.quantity)).padStart(7)} min  gross $${l.grossAmount.toFixed(2)}  net $${l.netAmount.toFixed(2)}`);
+      }
+      return { code: 0, costUsd: lines.reduce((a, l) => a + l.grossAmount, 0) };
+    }
+    if (command !== "pr" && command !== "weekly") return fail(2, `unknown command "${command}"
+
+${HELP}`);
+    const repoStr = v.repo ?? env.GITHUB_REPOSITORY ?? githubRepo(cwd);
     const [owner, name] = (repoStr ?? "").split("/");
-    if (!owner || !name) throw new ConfigError("repository unknown: pass --repo owner/name or set GITHUB_REPOSITORY");
+    if (!owner || !name) throw new ConfigError("repository unknown: pass --repo owner/name, set GITHUB_REPOSITORY, or run it in a clone whose origin is on github.com");
     const gh = new GitHub(owner, name, env.GITHUB_TOKEN, fetchFn);
     if (command === "pr") {
       const prNumber = v.pr !== void 0 ? Number(v.pr) : prFromEvent(env);
@@ -8272,32 +8345,17 @@ retrieved ${table.retrieved}, effective ${table.effective}
       else if (format === "markdown") out(md);
       else {
         out(`${w.since}..${w.until}: ${textSummary(w.totals).split("\n")[0]}`);
-        w.workflows.slice(0, top).forEach((x, i) => out(`  ${i + 1}. ${usd(x.micros).padStart(8)}  ${oneLine(x.workflow)} (${x.runs} runs, rerun waste ${usd(x.rerunMicros)})`));
+        w.workflows.slice(0, top).forEach((x, i) => out(`  ${i + 1}. ${usd(x.micros).padStart(8)}  ${oneLine(x.workflow)} (${plural(x.runs, "run")}, rerun waste ${usd(x.rerunMicros)})`));
+        w.prs.slice(0, top).forEach((p) => out(`  PR #${p.number}: ${usd(p.micros)} over ${plural(p.runs, "run")}`));
       }
       return outcome;
     }
-    if (command === "billing") {
-      if (!v.org) throw new ConfigError("billing needs --org");
-      const items = await gh.billingUsage(v.org, {
-        year: v.year ? Number(v.year) : now.getUTCFullYear(),
-        month: v.month ? Number(v.month) : now.getUTCMonth() + 1
-      });
-      const lines = billingByRepo(items);
-      if (format === "json") out(JSON.stringify(lines, null, 2));
-      else {
-        out(`GitHub billing usage report, Actions minutes, ${v.org}:`);
-        for (const l of lines) out(`  ${oneLine(l.repository).padEnd(40)} ${String(Math.round(l.quantity)).padStart(7)} min  gross $${l.grossAmount.toFixed(2)}  net $${l.netAmount.toFixed(2)}`);
-      }
-      return { code: 0, costUsd: lines.reduce((a, l) => a + l.grossAmount, 0) };
-    }
-    err(`unknown command "${command}"
+    return fail(2, `unknown command "${command}"
 
 ${HELP}`);
-    return { code: 2 };
   } catch (e) {
     const msg = oneLine(e.message);
-    err(e instanceof ConfigError ? `config error: ${msg}` : `error: ${msg}`);
-    return { code: e instanceof ConfigError ? 2 : 1 };
+    return e instanceof ConfigError ? fail(2, `config error: ${msg}`, "config") : fail(1, `error: ${msg}`);
   }
 }
 

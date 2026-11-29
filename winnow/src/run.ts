@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { BRAND } from './brand.js';
 import { ConfigError, loadConfig } from './config.js';
+import { githubRepo } from './git.js';
 import type { FetchLike } from './http.js';
 import { oneLine } from './markdown.js';
 import { apply, plan } from './winnow.js';
@@ -16,7 +17,7 @@ Usage:
 
 Options:
   -c, --config <path>      Config file (default ${BRAND.configFile})
-  -f, --format <fmt>       text | markdown | json (default text)
+  -f, --format <fmt>       text | markdown | json (default text); with json, errors are JSON too
       --pr <number>        Only resources mapped to this PR (for the on-close workflow)
   -p, --provider <id>      Limit to provider(s); repeatable. One of: ${PROVIDER_IDS.join(', ')}
       --show-kept          Also list resources that are kept
@@ -51,11 +52,24 @@ export interface RunOutcome {
   providerErrors: number;
 }
 
+/** `--format json`, `-f json` or `--format=json` in argv, read before the flags are parsed. */
+export function wantsJson(argv: string[]): boolean {
+  return argv.some((a, i) => a === '--format=json' || a === '-fjson' || ((a === '--format' || a === '-f') && argv[i + 1] === 'json'));
+}
+
 /** CLI entry as a function: returns the exit code and counts instead of exiting. */
 export async function run(argv: string[], io: RunIO = {}): Promise<RunOutcome> {
   const out = io.stdout ?? ((s) => process.stdout.write(s + '\n'));
   const err = io.stderr ?? ((s) => process.stderr.write(s + '\n'));
   const outcome: RunOutcome = { code: 0, orphans: 0, toDelete: 0, deleted: 0, failed: 0, markdown: '', providerErrors: 0 };
+  // With --format json an error is also one JSON object on stdout, so a caller that parses
+  // stdout gets JSON either way. The text stays on stderr for people.
+  const json = wantsJson(argv);
+  const fail = (code: number, message: string, kind = code === 2 ? 'usage' : 'error'): RunOutcome => {
+    if (json) out(JSON.stringify({ error: { kind, message: oneLine(message.split('\n\n')[0] ?? message) }, code }));
+    err(message);
+    return { ...outcome, code };
+  };
   let args;
   try {
     args = parseArgs({
@@ -76,8 +90,7 @@ export async function run(argv: string[], io: RunIO = {}): Promise<RunOutcome> {
       },
     });
   } catch (e) {
-    err(`${(e as Error).message}\n\n${HELP}`);
-    return { ...outcome, code: 2 };
+    return fail(2, `${(e as Error).message}\n\n${HELP}`);
   }
   const { values, positionals } = args;
   if (values.help) return out(HELP), outcome;
@@ -85,34 +98,35 @@ export async function run(argv: string[], io: RunIO = {}): Promise<RunOutcome> {
 
   const command = positionals[0] ?? 'plan';
   if (command !== 'plan' && command !== 'apply') {
-    err(`unknown command "${command}"\n\n${HELP}`);
-    return { ...outcome, code: 2 };
+    return fail(2, `unknown command "${command}"\n\n${HELP}`);
   }
   const format = (values.format ?? 'text') as Format;
   if (!['text', 'markdown', 'json'].includes(format)) {
-    err(`--format must be text, markdown or json`);
-    return { ...outcome, code: 2 };
+    return fail(2, `--format must be text, markdown or json`);
   }
   if (command === 'apply' && !values.yes) {
-    err('apply deletes resources; re-run with --yes to confirm (run "plan" first to review).');
-    return { ...outcome, code: 2 };
+    return fail(2, 'apply deletes resources; re-run with --yes to confirm (run "plan" first to review).');
   }
   const providers = (values.provider ?? []) as ProviderId[];
   for (const p of providers) {
     if (!(PROVIDER_IDS as readonly string[]).includes(p)) {
-      err(`unknown provider "${p}"`);
-      return { ...outcome, code: 2 };
+      return fail(2, `unknown provider "${p}"`);
     }
   }
   const pr = values.pr !== undefined ? Number(values.pr) : undefined;
   if (pr !== undefined && !Number.isInteger(pr)) {
-    err('--pr must be a number');
-    return { ...outcome, code: 2 };
+    return fail(2, '--pr must be a number');
   }
 
   try {
     const env = io.env ?? process.env;
-    const config = await loadConfig(resolve(io.cwd ?? process.cwd(), values.config ?? BRAND.configFile), env);
+    const cwd = io.cwd ?? process.cwd();
+    const config = await loadConfig(resolve(cwd, values.config ?? BRAND.configFile), env);
+    // No github.repo and no GITHUB_REPOSITORY: the github.com origin of this clone.
+    if (!config.repo) {
+      const [owner, name] = (githubRepo(cwd) ?? '').split('/');
+      if (owner && name) config.repo = { owner, name };
+    }
     const reapOpen = values['reap-open'] ? true : undefined;
     const p = await plan({ config, env, fetch: io.fetch, now: io.now, pr, providers, reapOpen });
     outcome.providerErrors = p.errors.length;
@@ -132,7 +146,6 @@ export async function run(argv: string[], io: RunIO = {}): Promise<RunOutcome> {
     return outcome;
   } catch (e) {
     const msg = oneLine((e as Error).message);
-    err(e instanceof ConfigError ? `config error: ${msg}` : `error: ${msg}`);
-    return { ...outcome, code: e instanceof ConfigError ? 2 : 1 };
+    return e instanceof ConfigError ? fail(2, `config error: ${msg}`, 'config') : fail(1, `error: ${msg}`);
   }
 }

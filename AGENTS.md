@@ -23,9 +23,14 @@ Everything here is free and runs with the user's own tokens. Nothing calls a ser
   `node <clone>/tollbook/dist/cli.js` are the same CLIs.
 - Set a repository up with `npx chaffbroom init --dry-run` (shows the files), then `--yes`
   after the user's yes. It prints `gh secret set NAME` lines; the user runs them.
-- In workflows: `uses: chaffbroom/winnow@v0` and `uses: chaffbroom/tollbook@v0` (the
-  Marketplace repos); `chaffbroom/chaffbroom/winnow@v0` and `.../tollbook@v0` run the same code.
-- `--help` on each command lists every flag. `--format json` is the machine-readable output.
+- In workflows: `uses: chaffbroom/winnow@<commit> # v0.x.y` and `uses: chaffbroom/tollbook@<commit> # v0.x.y`
+  (the Marketplace repos, pinned to the commit of a release tag, as `init` writes them). `@v0`
+  follows every 0.x release instead; `chaffbroom/chaffbroom/winnow@v0` and `.../tollbook@v0` run
+  the same code. The workflows run only once they are on the default branch.
+- In a clone, the CLIs take the repository from the github.com `origin` when there is no
+  `--repo` or `GITHUB_REPOSITORY`.
+- `--help` on each command lists every flag. `--format json` is the machine-readable output;
+  with it, an error is one JSON object on stdout too (`{"error": {"kind", "message"}, "code"}`).
 - Ready prompts: `prompts/setup.md` (set it up and try it), `prompts/winnow.md`,
   `prompts/tollbook.md`.
 - Never run `winnow apply`, `tollbook pr --comment`, `tollbook weekly --issue` or

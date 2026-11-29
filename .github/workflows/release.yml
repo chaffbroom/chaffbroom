@@ -42,6 +42,8 @@ jobs:
             echo "::error::tag $TAG does not match cli/package.json version $version"
             exit 1
           fi
+      - name: init pins the Action releases of this version (published before this tag)
+        run: node scripts/pin-actions.mjs --check
       - run: npm ci
       - name: Brand check, typecheck, every test, build
         run: npm run all

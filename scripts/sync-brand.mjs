@@ -5,7 +5,7 @@
 //   <product>/package.json                name, version, description, license, author, bin
 //   <product>/LICENSE                     a one-line pointer to the root LICENSE (FSL-1.1-ALv2)
 //   cli/src/brand.ts                      the GENERATED BRAND block of the npm package (brand.json `cli`)
-//   cli/templates/*.yml                   the `uses:` refs of the workflows `chaffbroom init` writes
+//   cli/templates/*.yml                   the `uses:` refs of the workflows `chaffbroom init` writes, pinned to actionPin
 //   cli/package.json                      name, version, description, license, author, homepage, bin, repository, bugs
 // (products and their directories come from brand.json `products`)
 // Each product stays standalone (no import outside its own directory): brand.ts carries the
@@ -88,8 +88,13 @@ function cliBlock() {
   const product = (p) => [
     `  ${p.dir}: {`,
     `    displayName: ${q(p.productName)},`,
+    `    actionRepo: ${q(p.actionRepo)},`,
+    "    /** The moving major tag: follows every release. Opt-in; init pins pinnedRef. */",
     `    actionRef: ${q(p.actionRef)},`,
     `    sourceActionRef: ${q(p.sourceActionRef)},`,
+    "    /** What init writes: the commit of the Action repo's v<pinnedVersion> tag. */",
+    `    pinnedRef: ${q(pinnedRef(p))},`,
+    `    pinnedVersion: ${q(p.actionPin.version)},`,
     `    configFile: ${q(p.configFile)},`,
     `    docsUrl: ${q(docsUrl(p))},`,
     "  },",
@@ -143,6 +148,26 @@ function actionYml(p) {
 /** `uses: <org>/<product>@vN` or `uses: <org>/<repo>/<product>@vN` becomes the brand actionRef. */
 function exampleYml(...products) {
   return (s) => products.reduce((t, p) => t.replace(new RegExp(`uses: [\\w.-]+/(?:[\\w.-]+/)?${p.dir}@v\\d+`, "g"), `uses: ${p.actionRef}`), s);
+}
+
+/** `<actionRepo>@<40-hex commit>`: the Action pinned to the commit of its v<version> tag. */
+export function pinnedRef(p) {
+  if (!/^[0-9a-f]{40}$/.test(p.actionPin?.commit ?? "")) throw new Error(`brand.json: ${p.dir}.actionPin.commit must be a full 40-character commit SHA`);
+  if (!/^\d+\.\d+\.\d+$/.test(p.actionPin?.version ?? "")) throw new Error(`brand.json: ${p.dir}.actionPin.version must be x.y.z`);
+  return `${p.actionRepo}@${p.actionPin.commit}`;
+}
+
+/**
+ * The workflows `chaffbroom init` writes: each `uses:` of a product (a tag, a commit, with or
+ * without a trailing comment) becomes `uses: <actionRepo>@<commit> # v<version>`, the form
+ * Dependabot and Renovate keep up to date.
+ */
+function templateYml(...products) {
+  return (s) =>
+    products.reduce(
+      (t, p) => t.replace(new RegExp(`uses: [\\w.-]+/(?:[\\w.-]+/)?${p.dir}@[\\w.-]+(?:[ \\t]+#[^\\n]*)?`, "g"), `uses: ${pinnedRef(p)} # v${p.actionPin.version}`),
+      s,
+    );
 }
 
 function packageJson(p) {
@@ -202,7 +227,7 @@ export function plannedFiles() {
     plan(`${P.dir}/package.json`, cliPackageJson);
     const tpl = join(ROOT, P.dir, "templates");
     for (const f of existsSync(tpl) ? readdirSync(tpl).sort() : []) {
-      if (/\.ya?ml$/.test(f)) plan(`${P.dir}/templates/${f}`, exampleYml(R, C));
+      if (/\.ya?ml$/.test(f)) plan(`${P.dir}/templates/${f}`, templateYml(R, C));
     }
   }
   return files;
@@ -218,7 +243,7 @@ export function brandLiterals() {
   return {
     [R.dir]: common(R),
     [C.dir]: [...common(C), C.commentMarker],
-    [P.dir]: [S.name, P.npmName, R.productName, C.productName, R.actionRef, C.actionRef, R.sourceActionRef, C.sourceActionRef],
+    [P.dir]: [S.name, P.npmName, R.productName, C.productName, R.actionRef, C.actionRef, R.sourceActionRef, C.sourceActionRef, pinnedRef(R), pinnedRef(C)],
   };
 }
 

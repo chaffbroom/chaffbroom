@@ -48,11 +48,22 @@ describe('brand.json is the one brand source', () => {
     });
   });
 
-  it('the npm package brand.ts and package.json equal brand.json, and its templates use the Marketplace refs', () => {
+  it('the npm package brand.ts and package.json equal brand.json, and its templates pin the Marketplace repos to a release commit', () => {
     const P = brand.cli;
     expect(CLI).toMatchObject({ suite: S.name, bin: P.binName, npmName: P.npmName, version: P.version, repoUrl: `https://github.com/${S.githubOrg}/${S.githubRepo}` });
     for (const p of [R, C]) {
-      expect(CLI[p.dir as 'winnow' | 'tollbook']).toEqual({ displayName: p.productName, actionRef: p.actionRef, sourceActionRef: p.sourceActionRef, configFile: p.configFile, docsUrl: docsUrl(p) });
+      expect(CLI[p.dir as 'winnow' | 'tollbook']).toEqual({
+        displayName: p.productName,
+        actionRepo: p.actionRepo,
+        actionRef: p.actionRef,
+        sourceActionRef: p.sourceActionRef,
+        pinnedRef: `${p.actionRepo}@${p.actionPin.commit}`,
+        pinnedVersion: p.actionPin.version,
+        configFile: p.configFile,
+        docsUrl: docsUrl(p),
+      });
+      expect(p.actionPin.commit, 'a full 40-character commit SHA').toMatch(/^[0-9a-f]{40}$/);
+      expect(p.actionPin.version).toMatch(/^\d+\.\d+\.\d+$/);
       expect(p.actionRef).toBe(`${p.actionRepo}@v0`);
       expect(p.actionRepo).toBe(`${S.githubOrg}/${p.dir}`);
       expect(p.sourceActionRef).toBe(`${S.githubOrg}/${S.githubRepo}/${p.dir}@v0`);
@@ -63,9 +74,13 @@ describe('brand.json is the one brand source', () => {
     expect(JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version).toBe(P.version);
     const dir = join(ROOT, 'cli', 'templates');
     for (const f of readdirSync(dir)) {
-      const refs = [...readFileSync(join(dir, f), 'utf8').matchAll(/uses: ([\w.-]+\/[\w.-]+(?:\/[\w.-]+)?@\S+)/g)].map((m) => m[1]).filter((r) => !r?.startsWith('actions/'));
+      const refs = [...readFileSync(join(dir, f), 'utf8').matchAll(/uses: ([\w.-]+\/[\w.-]+(?:\/[\w.-]+)?@\S+)(.*)/g)].filter((m) => !m[1]?.startsWith('actions/'));
       expect(refs.length, f).toBeGreaterThan(0);
-      for (const ref of refs) expect([R.actionRef, C.actionRef], f).toContain(ref);
+      for (const [, ref, comment] of refs) {
+        const p = [R, C].find((x) => ref === `${x.actionRepo}@${x.actionPin.commit}`);
+        expect(p, `${f}: ${ref} is not a pinned release commit`).toBeDefined();
+        expect(comment, f).toBe(` # v${p.actionPin.version}`);
+      }
     }
   });
 

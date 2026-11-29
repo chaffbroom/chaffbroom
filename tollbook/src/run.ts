@@ -3,12 +3,13 @@ import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { BRAND } from './brand.js';
 import { ConfigError, loadConfig } from './config.js';
+import { githubRepo } from './git.js';
 import { GitHub } from './github.js';
 import type { FetchLike } from './http.js';
 import { oneLine } from './markdown.js';
 import { addNet, billingByRepo, prCost, upsertStickyComment, weeklyReport } from './ops.js';
 import { loadPriceTable } from './prices.js';
-import { prComment, textSummary, usd, weeklyMarkdown } from './render.js';
+import { plural, prComment, textSummary, usd, weeklyMarkdown } from './render.js';
 import { resolveCommentAuthor } from './sticky.js';
 
 export const HELP = `${BRAND.displayName} ${BRAND.version}: what GitHub Actions costs per PR, and where it is wasted.
@@ -20,7 +21,7 @@ Usage:
   ${BRAND.product} prices                                   Show the price table source and date
 
 Options:
-  --repo owner/name     Default $GITHUB_REPOSITORY
+  --repo owner/name     Default $GITHUB_REPOSITORY, else the github.com origin of this clone
   --pr N                Default: PR from $GITHUB_EVENT_PATH
   --comment             Create or update the sticky PR comment
   --comment-author L    Login the comment is posted as (default: GET /user, else github-actions[bot]);
@@ -31,10 +32,10 @@ Options:
   --issue               Open an issue with the weekly summary
   -c, --config <path>   Default ${BRAND.configFile} (optional)
   --prices <path>       Alternative price table JSON
-  -f, --format <fmt>    text | markdown | json (default text)
+  -f, --format <fmt>    text | markdown | json (default text); with json, errors are JSON too
   -h, --help | -v, --version
 
-Needs GITHUB_TOKEN (actions: read; pull-requests: write for --comment; issues: write for --issue).
+Needs GITHUB_TOKEN (actions: read; pull-requests: write for --comment, read for weekly; issues: write for --issue).
 Docs: ${BRAND.docsUrl}`;
 
 export interface RunIO {
@@ -70,9 +71,22 @@ function prFromEvent(env: NodeJS.ProcessEnv): number | undefined {
   }
 }
 
+/** `--format json`, `-f json` or `--format=json` in argv, read before the flags are parsed. */
+export function wantsJson(argv: string[]): boolean {
+  return argv.some((a, i) => a === '--format=json' || a === '-fjson' || ((a === '--format' || a === '-f') && argv[i + 1] === 'json'));
+}
+
 export async function run(argv: string[], io: RunIO = {}): Promise<RunOutcome> {
   const out = io.stdout ?? ((s) => process.stdout.write(s + '\n'));
   const err = io.stderr ?? ((s) => process.stderr.write(s + '\n'));
+  // With --format json an error is also one JSON object on stdout, so a caller that parses
+  // stdout gets JSON either way. The text stays on stderr for people.
+  const json = wantsJson(argv);
+  const fail = (code: number, message: string, kind = code === 2 ? 'usage' : 'error'): RunOutcome => {
+    if (json) out(JSON.stringify({ error: { kind, message: oneLine(message.split('\n\n')[0] ?? message) }, code }));
+    err(message);
+    return { code };
+  };
   const env = io.env ?? process.env;
   const fetchFn = io.fetch ?? globalThis.fetch;
   const now = io.now ?? new Date();
@@ -102,18 +116,14 @@ export async function run(argv: string[], io: RunIO = {}): Promise<RunOutcome> {
       },
     });
   } catch (e) {
-    err(`${(e as Error).message}\n\n${HELP}`);
-    return { code: 2 };
+    return fail(2, `${(e as Error).message}\n\n${HELP}`);
   }
   const { values: v, positionals } = parsed;
   if (v.help) return out(HELP), { code: 0 };
   if (v.version) return out(BRAND.version), { code: 0 };
   const command = positionals[0] ?? 'pr';
   const format = v.format ?? 'text';
-  if (!['text', 'markdown', 'json'].includes(format)) {
-    err('--format must be text, markdown or json');
-    return { code: 2 };
-  }
+  if (!['text', 'markdown', 'json'].includes(format)) return fail(2, '--format must be text, markdown or json');
 
   try {
     const cwd = io.cwd ?? process.cwd();
@@ -126,9 +136,27 @@ export async function run(argv: string[], io: RunIO = {}): Promise<RunOutcome> {
       return { code: 0 };
     }
 
-    const repoStr = v.repo ?? env.GITHUB_REPOSITORY;
+    if (command === 'billing') {
+      // The billing report is per organization: it needs no repository.
+      if (!v.org) throw new ConfigError('billing needs --org');
+      const gh = new GitHub(v.org, '', env.GITHUB_TOKEN, fetchFn);
+      const items = await gh.billingUsage(v.org, {
+        year: v.year ? Number(v.year) : now.getUTCFullYear(),
+        month: v.month ? Number(v.month) : now.getUTCMonth() + 1,
+      });
+      const lines = billingByRepo(items);
+      if (format === 'json') out(JSON.stringify(lines, null, 2));
+      else {
+        out(`GitHub billing usage report, Actions minutes, ${v.org}:`);
+        for (const l of lines) out(`  ${oneLine(l.repository).padEnd(40)} ${String(Math.round(l.quantity)).padStart(7)} min  gross $${l.grossAmount.toFixed(2)}  net $${l.netAmount.toFixed(2)}`);
+      }
+      return { code: 0, costUsd: lines.reduce((a, l) => a + l.grossAmount, 0) };
+    }
+    if (command !== 'pr' && command !== 'weekly') return fail(2, `unknown command "${command}"\n\n${HELP}`);
+
+    const repoStr = v.repo ?? env.GITHUB_REPOSITORY ?? githubRepo(cwd);
     const [owner, name] = (repoStr ?? '').split('/');
-    if (!owner || !name) throw new ConfigError('repository unknown: pass --repo owner/name or set GITHUB_REPOSITORY');
+    if (!owner || !name) throw new ConfigError('repository unknown: pass --repo owner/name, set GITHUB_REPOSITORY, or run it in a clone whose origin is on github.com');
     const gh = new GitHub(owner, name, env.GITHUB_TOKEN, fetchFn);
 
     if (command === 'pr') {
@@ -191,31 +219,15 @@ export async function run(argv: string[], io: RunIO = {}): Promise<RunOutcome> {
       else if (format === 'markdown') out(md);
       else {
         out(`${w.since}..${w.until}: ${textSummary(w.totals).split('\n')[0]}`);
-        w.workflows.slice(0, top).forEach((x, i) => out(`  ${i + 1}. ${usd(x.micros).padStart(8)}  ${oneLine(x.workflow)} (${x.runs} runs, rerun waste ${usd(x.rerunMicros)})`));
+        w.workflows.slice(0, top).forEach((x, i) => out(`  ${i + 1}. ${usd(x.micros).padStart(8)}  ${oneLine(x.workflow)} (${plural(x.runs, 'run')}, rerun waste ${usd(x.rerunMicros)})`));
+        w.prs.slice(0, top).forEach((p) => out(`  PR #${p.number}: ${usd(p.micros)} over ${plural(p.runs, 'run')}`));
       }
       return outcome;
     }
 
-    if (command === 'billing') {
-      if (!v.org) throw new ConfigError('billing needs --org');
-      const items = await gh.billingUsage(v.org, {
-        year: v.year ? Number(v.year) : now.getUTCFullYear(),
-        month: v.month ? Number(v.month) : now.getUTCMonth() + 1,
-      });
-      const lines = billingByRepo(items);
-      if (format === 'json') out(JSON.stringify(lines, null, 2));
-      else {
-        out(`GitHub billing usage report, Actions minutes, ${v.org}:`);
-        for (const l of lines) out(`  ${oneLine(l.repository).padEnd(40)} ${String(Math.round(l.quantity)).padStart(7)} min  gross $${l.grossAmount.toFixed(2)}  net $${l.netAmount.toFixed(2)}`);
-      }
-      return { code: 0, costUsd: lines.reduce((a, l) => a + l.grossAmount, 0) };
-    }
-
-    err(`unknown command "${command}"\n\n${HELP}`);
-    return { code: 2 };
+    return fail(2, `unknown command "${command}"\n\n${HELP}`);
   } catch (e) {
     const msg = oneLine((e as Error).message);
-    err(e instanceof ConfigError ? `config error: ${msg}` : `error: ${msg}`);
-    return { code: e instanceof ConfigError ? 2 : 1 };
+    return e instanceof ConfigError ? fail(2, `config error: ${msg}`, 'config') : fail(1, `error: ${msg}`);
   }
 }

@@ -1,16 +1,23 @@
-# Example workflow: copy to .github/workflows/winnow.yml
-name: Preview winnow
+# Example workflow: copy to .github/workflows/winnow.yml (npx chaffbroom init writes the same).
+#
+# It starts in plan mode: each run lists what it would delete in the job summary and deletes
+# nothing. When the plan looks right, set WINNOW_MODE below to apply. A manual run can pick
+# the mode either way (Actions > Chaffbroom Winnow > Run workflow).
+name: Chaffbroom Winnow
 
 on:
   schedule:
     - cron: "17 3 * * *"        # nightly sweep of everything past TTL or orphaned
   pull_request:
-    types: [closed]             # reap this PR's previews as soon as it closes or merges
+    types: [closed]             # as soon as a PR closes or merges: only that PR's previews
   workflow_dispatch:
     inputs:
       mode:
         description: plan or apply
         default: plan
+
+env:
+  WINNOW_MODE: plan             # plan lists, apply deletes
 
 permissions:
   contents: read
@@ -22,34 +29,19 @@ concurrency:
 
 jobs:
   reap:
+    # Fork PRs get no secrets, so there is nothing to clean up with.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-
-      # Nightly + manual: sweep all providers. Scheduled runs delete; manual runs default to plan.
-      - name: Sweep
-        if: github.event_name != 'pull_request'
-        uses: chaffbroom/winnow@v0   # brand.json; pin to a release commit SHA in your own workflow
+      # In your own workflow, pin the commit of a release, as npx chaffbroom init does:
+      # chaffbroom/winnow@<commit SHA> # v0.x.y
+      - uses: chaffbroom/winnow@v0
         with:
-          mode: ${{ github.event_name == 'schedule' && 'apply' || inputs.mode }}
-          yes: ${{ github.event_name == 'schedule' || inputs.mode == 'apply' }}
+          mode: ${{ inputs.mode || env.WINNOW_MODE }}
+          yes: ${{ (inputs.mode || env.WINNOW_MODE) == 'apply' }}
+          pr: ${{ github.event.pull_request.number }}   # on PR close: only this PR's previews
           max-deletes: "50"
-          neon-api-key: ${{ secrets.NEON_API_KEY }}
-          supabase-access-token: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-          vercel-token: ${{ secrets.VERCEL_TOKEN }}
-          fly-api-token: ${{ secrets.FLY_API_TOKEN }}
-          railway-token: ${{ secrets.RAILWAY_TOKEN }}
-          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-
-      # PR closed: delete only what belongs to this PR.
-      # Note: secrets are not passed to pull_request runs from forks.
-      - name: Reap this PR
-        if: github.event_name == 'pull_request'
-        uses: chaffbroom/winnow@v0   # brand.json; pin to a release commit SHA in your own workflow
-        with:
-          mode: apply
-          yes: "true"
-          pr: ${{ github.event.pull_request.number }}
           neon-api-key: ${{ secrets.NEON_API_KEY }}
           supabase-access-token: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           vercel-token: ${{ secrets.VERCEL_TOKEN }}

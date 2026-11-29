@@ -108,7 +108,9 @@ describe('brand.json is the one brand source', () => {
       const text = readFileSync(join(dir, f), 'utf8');
       const refs = [...text.matchAll(/uses: ([\w.-]+\/(?:[\w.-]+\/)?(?:winnow|tollbook)@\S+)/g)].map((m) => m[1]);
       expect(refs.length, f).toBeGreaterThan(0);
-      for (const ref of refs) expect(ref).toBe(p.actionRef);
+      // The commit of the last published release (actionPin), as init writes; @v0 is the opt-in.
+      for (const ref of refs) expect(ref).toBe(`${p.actionRepo}@${p.actionPin.commit}`);
+      expect(text).toContain(`# v${p.actionPin.version}`);
     }
   });
 

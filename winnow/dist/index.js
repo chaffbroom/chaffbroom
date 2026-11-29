@@ -7391,8 +7391,8 @@ var BRAND = {
   sourceActionRef: "chaffbroom/chaffbroom/winnow@v0",
   /** Default config file name, at the repository root. */
   configFile: ".winnow.yml",
-  version: "0.4.2",
-  userAgent: "chaffbroom-winnow/0.4.2 (+https://github.com/chaffbroom/chaffbroom/tree/main/winnow#readme)"
+  version: "0.5.0",
+  userAgent: "chaffbroom-winnow/0.5.0 (+https://github.com/chaffbroom/chaffbroom/tree/main/winnow#readme)"
 };
 
 // src/config.ts
@@ -7510,6 +7510,21 @@ var PROVIDER_IDS = [
 
 // src/config.ts
 var DEFAULT_PR_PATTERN = "(?:^|[^a-z0-9])(?:pr|pull)[-_/]?(\\d+)(?![0-9])";
+var DEFAULT_PROTECTED_BRANCHES = ["main", "master", "trunk", "develop", "development", "dev", "next", "staging", "stage", "production", "prod", "release/*", "releases/*"];
+function branchGlob(pattern) {
+  return new RegExp(`^${pattern.split("*").map((p) => p.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`);
+}
+var TOKEN_ENV_RULES = {
+  neon: /NEON/,
+  supabase: /SUPABASE/,
+  vercel: /VERCEL/,
+  fly: /FLY/,
+  railway: /RAILWAY/,
+  cloudflare_pages: /CLOUDFLARE|(?:^|_)CF(?:_|$)/,
+  cloudflare_workers: /CLOUDFLARE|(?:^|_)CF(?:_|$)/,
+  gitlab_environments: /GITLAB/
+};
+var BOOLEAN_OPTIONS = /* @__PURE__ */ new Set(["ephemeral_only"]);
 var RESERVED_KEYS = /* @__PURE__ */ new Set(["enabled", "ttl", "grace_after_close", "reap_unmapped", "reap_open", "pr_pattern", "branch_pattern"]);
 var ConfigError = class extends Error {
   name = "ConfigError";
@@ -7519,7 +7534,25 @@ var MissingTokenError = class extends Error {
 };
 function bool(v, key) {
   if (typeof v === "boolean") return v;
-  throw new Error(`${key} must be true or false, got ${JSON.stringify(v)}`);
+  throw new ConfigError(`${key} must be true or false (a YAML boolean, unquoted), got ${JSON.stringify(v)}`);
+}
+function originOf(url) {
+  if (!url) return void 0;
+  try {
+    return new URL(url).origin;
+  } catch {
+    return void 0;
+  }
+}
+function checkGitLabUrl(url, env, key) {
+  const origin = originOf(url);
+  const allowed = new Set(["https://gitlab.com", originOf(env.GITLAB_CI === "true" ? env.CI_SERVER_URL : void 0), originOf(env.GITLAB_URL)].filter(Boolean));
+  if (!origin || !allowed.has(origin)) {
+    throw new ConfigError(
+      `${key} "${url}" is not gitlab.com or the GitLab server of this environment (CI_SERVER_URL in GitLab CI, or GITLAB_URL): set GITLAB_URL to use a self-managed server outside GitLab CI`
+    );
+  }
+  return url;
 }
 function parseConfig(text, env = process.env) {
   let raw;
@@ -7538,7 +7571,9 @@ function parseConfig(text, env = process.env) {
     named.push({ platform: "github", path: checkPath("github", s), api: apiFor("github") });
   }
   if (raw.gitlab?.project !== void 0) {
-    named.push({ platform: "gitlab", path: checkPath("gitlab", String(raw.gitlab.project)), api: gitlabApi(raw.gitlab.url ? String(raw.gitlab.url) : void 0) });
+    const fileUrl = raw.gitlab.url ? checkGitLabUrl(String(raw.gitlab.url), env, "gitlab.url") : void 0;
+    const envUrl = env.GITLAB_CI === "true" ? env.CI_SERVER_URL : env.GITLAB_URL;
+    named.push({ platform: "gitlab", path: checkPath("gitlab", String(raw.gitlab.project)), api: gitlabApi(fileUrl ?? envUrl) });
   } else if (raw.gitlab?.url !== void 0) throw new ConfigError("gitlab.url needs gitlab.project");
   if (raw.bitbucket?.repo !== void 0) named.push({ platform: "bitbucket", path: checkPath("bitbucket", String(raw.bitbucket.repo)), api: apiFor("bitbucket") });
   if (named.length > 1) throw new ConfigError("name one repository: github.repo, gitlab.project or bitbucket.repo, not more than one");
@@ -7549,6 +7584,12 @@ function parseConfig(text, env = process.env) {
     repo = { owner, name };
   }
   const defaults = raw.defaults ?? {};
+  if (typeof defaults !== "object" || Array.isArray(defaults)) throw new ConfigError("defaults must be a mapping");
+  try {
+    for (const k of ["reap_unmapped", "reap_open"]) if (defaults[k] !== void 0) bool(defaults[k], k);
+  } catch (e) {
+    throw new ConfigError(`defaults.${e.message}`);
+  }
   const providers = {};
   const rawProviders = raw.providers ?? {};
   if (typeof rawProviders !== "object") throw new ConfigError("providers must be a mapping");
@@ -7557,14 +7598,23 @@ function parseConfig(text, env = process.env) {
       throw new ConfigError(`unknown provider "${key}" (known: ${PROVIDER_IDS.join(", ")})`);
     }
     const v = value ?? {};
+    if (typeof v !== "object" || Array.isArray(v)) throw new ConfigError(`providers.${key} must be a mapping`);
     const options = {};
     for (const [k, o] of Object.entries(v)) if (!RESERVED_KEYS.has(k)) options[k] = o;
     try {
+      for (const k of BOOLEAN_OPTIONS) if (options[k] !== void 0) bool(options[k], k);
+      if (options.token_env !== void 0) {
+        const name = String(options.token_env);
+        if (!/^[A-Z][A-Z0-9_]*(?:TOKEN|KEY)$/.test(name) || !TOKEN_ENV_RULES[key].test(name)) {
+          throw new ConfigError(`token_env "${name}" is not allowed: it must be an upper-case variable that names the provider and ends in TOKEN or KEY (e.g. ${key === "gitlab_environments" ? "WINNOW_GITLAB_TOKEN" : `${key.split("_")[0].toUpperCase()}_TOKEN`})`);
+        }
+      }
+      if (options.url !== void 0) checkGitLabUrl(String(options.url), env, "url");
       providers[key] = {
-        enabled: v.enabled !== false,
+        enabled: bool(v.enabled ?? true, "enabled"),
         ttlMs: parseDuration(v.ttl ?? defaults.ttl ?? "7d"),
         graceAfterCloseMs: parseDuration(v.grace_after_close ?? defaults.grace_after_close ?? "0m") ?? 0,
-        reapUnmapped: Boolean(v.reap_unmapped ?? defaults.reap_unmapped ?? false),
+        reapUnmapped: bool(v.reap_unmapped ?? defaults.reap_unmapped ?? false, "reap_unmapped"),
         reapOpen: bool(v.reap_open ?? defaults.reap_open ?? false, "reap_open"),
         prPattern: new RegExp(v.pr_pattern ?? defaults.pr_pattern ?? DEFAULT_PR_PATTERN, "i"),
         branchPattern: v.branch_pattern ? new RegExp(v.branch_pattern) : void 0,
@@ -7575,7 +7625,14 @@ function parseConfig(text, env = process.env) {
     }
   }
   const protect = Array.isArray(raw.protect) ? raw.protect.map(String) : [];
-  return { repo, host, protect, providers };
+  let branches = DEFAULT_PROTECTED_BRANCHES;
+  if (raw.protected_branches !== void 0) {
+    if (!Array.isArray(raw.protected_branches) || !raw.protected_branches.every((b) => typeof b === "string" && b !== "")) {
+      throw new ConfigError('protected_branches must be a list of branch names (`*` matches any characters), e.g. [main, develop, "release/*"]');
+    }
+    branches = raw.protected_branches;
+  }
+  return { repo, host, protect, protectedBranches: branches.map(branchGlob), providers };
 }
 async function loadConfig(path, env = process.env) {
   let text;
@@ -7618,6 +7675,7 @@ function mdText(s, max = MAX_INLINE) {
 }
 
 // src/classify.ts
+var CLOSE_SLACK_MS = 5 * 6e4;
 function matchNumber(re, ...texts) {
   for (const t of texts) {
     if (!t) continue;
@@ -7632,17 +7690,17 @@ function isProtectedName(name, branch, protect) {
 async function findPr(resource, settings, github, branch, label) {
   const byNumber = async (n) => {
     const pr = await github.getPull(n);
-    return pr ? { kind: "found", pr } : { kind: "number-404", prNumber: n };
+    return pr ? { kind: "found", pr, via: "number" } : { kind: "number-404", prNumber: n };
   };
   try {
     if (resource.prNumber !== void 0) return await byNumber(resource.prNumber);
     const fromName = matchNumber(settings.prPattern, resource.name, branch, label);
     if (branch) {
       const byBranch = await github.findByBranch(branch) ?? (resource.headOwner ? await github.findByBranch(branch, resource.headOwner) : null);
-      if (byBranch) return { kind: "found", pr: byBranch };
+      if (byBranch) return { kind: "found", pr: byBranch, via: "branch" };
       if (fromName !== void 0) {
         const pr = await github.getPull(fromName);
-        if (pr && pr.headRef === branch) return { kind: "found", pr };
+        if (pr && pr.headRef === branch) return { kind: "found", pr, via: "branch" };
       }
       return { kind: "branch-miss" };
     }
@@ -7665,6 +7723,16 @@ async function classify(resource, ctx) {
     const m = settings.branchPattern.exec(resource.name);
     if (m?.[1]) branch = m[1];
   }
+  const longLived = (ctx.protectedBranches ?? []).some((re) => re.test(resource.name) || branch !== void 0 && re.test(branch));
+  if (longLived) return { ...base, note: "protected (long-lived branch: protected_branches)" };
+  if (ctx.github && await ctx.github.repoAccess()) {
+    const def = await ctx.github.defaultBranch();
+    if (def !== void 0 && (branch === def || resource.name === def)) return { ...base, note: "protected (the default branch)" };
+  }
+  const host = ctx.github;
+  if (host && resource.repo && (resource.repo.platform !== host.platform || resource.repo.path.toLowerCase() !== host.path.toLowerCase())) {
+    return { ...base, note: `built from ${resource.repo.platform} ${resource.repo.path}, not ${host.path}; kept` };
+  }
   const reasons = [];
   let pr;
   let prNumber;
@@ -7672,6 +7740,7 @@ async function classify(resource, ctx) {
   const hasMapping = resource.prNumber !== void 0 || branch !== void 0 || matchNumber(settings.prPattern, resource.name, label) !== void 0;
   let unverified = false;
   let branchMiss = false;
+  let reusedNote;
   if (ctx.github && hasMapping) {
     if (!await ctx.github.repoAccess()) {
       unverified = true;
@@ -7681,13 +7750,23 @@ async function classify(resource, ctx) {
       if (found.kind === "failed") {
         return { ...base, unverified: false, note: `${TERMS[ctx.github.platform].pr} lookup failed (${found.error}); kept` };
       }
+      const t2 = TERMS[ctx.github.platform];
+      if (found.kind === "number-404" && !await ctx.github.prAccess()) {
+        return {
+          ...base,
+          prNumber: found.prNumber,
+          note: `${t2.pr} ${t2.ref}${found.prNumber} not found, but this token is not proven to read ${t2.pr}s (the ${t2.pr} list was empty or unreadable): state unknown; kept`
+        };
+      }
+      const reused = found.kind === "found" && found.via === "branch" && found.pr.state === "closed" && !(resource.createdAt && found.pr.closedAt && resource.createdAt.getTime() <= found.pr.closedAt.getTime() + CLOSE_SLACK_MS);
       if (found.kind === "number-404") {
         prNumber = found.prNumber;
         reasons.push("pr-missing");
         prSettled = true;
-      } else if (found.kind === "branch-miss") {
+      } else if (found.kind === "branch-miss" || reused) {
         branchMiss = true;
         reasons.push("no-pr-mapping");
+        if (reused && found.kind === "found") reusedNote = `the branch's last ${t2.pr} ${t2.ref}${found.pr.number} closed before this preview was made (a reused or long-lived branch)`;
       } else {
         pr = found.pr;
         prNumber = pr.number;
@@ -7705,14 +7784,16 @@ async function classify(resource, ctx) {
   if (settings.ttlMs !== null && ageMs !== null && ageMs > settings.ttlMs) reasons.push("ttl-expired");
   const verdict = { ...base, reasons, orphan: reasons.length > 0, pr, prNumber: pr?.number ?? prNumber, ...unverified ? { unverified } : {} };
   if (!verdict.orphan) return unverified ? { ...verdict, note: `${TERMS[ctx.github?.platform ?? "github"].pr} state unverified (no repo access with this token); kept` } : verdict;
+  const t = TERMS[ctx.github?.platform ?? "github"];
+  if (reasons.includes("no-pr-mapping") && !settings.reapUnmapped) {
+    const why = reusedNote ?? (branchMiss ? `no ${t.pr} found for the branch` : "unmapped");
+    return { ...verdict, action: "keep", note: `${why}; a resource with no ${t.pr} is never deleted unless reap_unmapped: true` };
+  }
   const prRule = reasons.some((r) => r === "pr-merged" || r === "pr-closed" || r === "pr-missing");
-  if (!prRule && reasons.includes("ttl-expired") && hasMapping && !prSettled && !settings.reapOpen && !(branchMiss && settings.reapUnmapped)) {
-    const t = TERMS[ctx.github?.platform ?? "github"];
-    const note = pr?.state === "open" ? `${t.pr} ${t.ref}${pr.number} is open` : branchMiss ? `no ${t.pr} found for the branch` : `${t.pr} state unknown (no ${t.label} access)`;
+  if (!prRule && reasons.includes("ttl-expired") && hasMapping && !branchMiss && !prSettled && !settings.reapOpen) {
+    const note = pr?.state === "open" ? `${t.pr} ${t.ref}${pr.number} is open` : `${t.pr} state unknown (no ${t.label} access)`;
     return { ...verdict, action: "keep", note: `${note}; TTL does not delete open-${t.pr} previews (set reap_open: true)` };
   }
-  const deletable = reasons.some((r) => r !== "no-pr-mapping") || settings.reapUnmapped;
-  if (!deletable) return { ...verdict, action: "keep", note: "unmapped; set reap_unmapped: true to delete" };
   if (!ctx.provider.supportsDelete) return { ...verdict, action: "report-only", note: "provider has no delete API" };
   return { ...verdict, action: "delete" };
 }
@@ -7763,79 +7844,6 @@ function qs(params) {
   const s = sp.toString();
   return s ? `?${s}` : "";
 }
-
-// src/bitbucket.ts
-function bbInfo(p) {
-  const open = p.state === "OPEN";
-  return {
-    number: p.id,
-    state: open ? "open" : "closed",
-    merged: p.state === "MERGED",
-    closedAt: !open && p.updated_on ? new Date(p.updated_on) : null,
-    headRef: p.source?.branch?.name,
-    title: p.title
-  };
-}
-var ALL_STATES = ["OPEN", "MERGED", "DECLINED", "SUPERSEDED"];
-var BitbucketPrs = class {
-  constructor(path, env, fetchFn, api) {
-    this.path = path;
-    this.fetchFn = fetchFn;
-    this.headers = authHeaders("bitbucket", env);
-    const [ws, name] = path.split("/");
-    this.repo = `${api}/repositories/${encodeURIComponent(ws ?? "")}/${encodeURIComponent(name ?? "")}`;
-  }
-  path;
-  fetchFn;
-  platform = "bitbucket";
-  byNumber = /* @__PURE__ */ new Map();
-  byBranch = /* @__PURE__ */ new Map();
-  access = null;
-  headers;
-  repo;
-  get(url) {
-    return requestJson(this.fetchFn, url, { headers: this.headers, redirect: "error" });
-  }
-  repoAccess() {
-    this.access ??= this.get(this.repo).then(
-      () => true,
-      () => false
-    );
-    return this.access;
-  }
-  getPull(id) {
-    let p = this.byNumber.get(id);
-    if (!p) {
-      p = this.get(`${this.repo}/pullrequests/${id}`).then(bbInfo, (e) => {
-        if (e instanceof HttpError && e.status === 404) return null;
-        throw e;
-      });
-      this.byNumber.set(id, p);
-    }
-    return p;
-  }
-  /**
-   * PRs whose source branch is `branch` IN THIS REPOSITORY, open preferred. A fork's PR from a
-   * branch of the same name (merged or declined) must never decide this repository's preview: the
-   * query asks for this repository as the source, and the answer is checked again; a record
-   * without a source branch or repository never counts.
-   */
-  findByBranch(branch) {
-    let p = this.byBranch.get(branch);
-    if (!p) {
-      const q = `source.branch.name = ${JSON.stringify(branch)} AND source.repository.full_name = ${JSON.stringify(this.path)}`;
-      const states = ALL_STATES.map((s) => `&state=${s}`).join("");
-      const url = `${this.repo}/pullrequests${qs({ q, sort: "-updated_on", pagelen: 20 })}${states}`;
-      p = this.get(url).then((res) => {
-        const list = (res?.values ?? []).filter((x) => x.source?.branch?.name === branch && x.source.repository?.full_name?.toLowerCase() === this.path.toLowerCase());
-        const pick = list.find((x) => x.state === "OPEN") ?? list[0];
-        return pick ? bbInfo(pick) : null;
-      });
-      this.byBranch.set(branch, p);
-    }
-    return p;
-  }
-};
 
 // src/endpoints.ts
 var ENDPOINTS = {
@@ -7902,6 +7910,13 @@ function toInfo(p) {
     title: p.title
   };
 }
+function lastClosed(list) {
+  let best = null;
+  for (const x of list) {
+    if (!best || (x.closedAt?.getTime() ?? -Infinity) > (best.closedAt?.getTime() ?? -Infinity)) best = x;
+  }
+  return best;
+}
 var GitHubPrs = class {
   constructor(owner, repo, token, fetchFn, base = ENDPOINTS.github.base) {
     this.owner = owner;
@@ -7921,7 +7936,8 @@ var GitHubPrs = class {
   platform = "github";
   byNumber = /* @__PURE__ */ new Map();
   byBranch = /* @__PURE__ */ new Map();
-  access = null;
+  repoInfo = null;
+  listAccess = null;
   headers;
   /**
    * True only when `GET /repos/{o}/{r}` answered 200 with this token. Checked once per run; any
@@ -7931,12 +7947,33 @@ var GitHubPrs = class {
   get path() {
     return `${this.owner}/${this.repo}`;
   }
-  repoAccess() {
-    this.access ??= requestJson(this.fetchFn, `${this.base}/repos/${this.owner}/${this.repo}`, { headers: this.headers }).then(
-      () => true,
+  info() {
+    this.repoInfo ??= requestJson(this.fetchFn, `${this.base}/repos/${this.owner}/${this.repo}`, { headers: this.headers }).then(
+      (r) => r ?? {},
+      () => null
+    );
+    return this.repoInfo;
+  }
+  async repoAccess() {
+    return await this.info() !== null;
+  }
+  async defaultBranch() {
+    const b = (await this.info())?.default_branch;
+    return typeof b === "string" && b ? b : void 0;
+  }
+  /**
+   * `GET /pulls?state=all&per_page=1` answered 200 with a PR: the token can read pull requests.
+   * A fine-grained token without "Pull requests: read" gets an error or nothing, and then a 404
+   * on one PR number proves nothing.
+   */
+  prAccess() {
+    this.listAccess ??= requestJson(this.fetchFn, `${this.base}/repos/${this.owner}/${this.repo}/pulls${qs({ state: "all", per_page: 1 })}`, {
+      headers: this.headers
+    }).then(
+      (list) => Array.isArray(list) && list.length > 0,
       () => false
     );
-    return this.access;
+    return this.listAccess;
   }
   /** null = no such PR (404). Any other error throws. */
   getPull(number) {
@@ -7953,27 +7990,120 @@ var GitHubPrs = class {
     return p;
   }
   /**
-   * Most recently updated PR (any state) whose head is `owner:branch` (owner defaults to the
-   * repo's); null when none. A miss is NOT proof that no PR exists (forks, search limits).
+   * The PR whose head is `owner:branch` (owner defaults to the repo's): an open one, asked for on
+   * its own (`state=open`), else of the closed ones the one that closed last; null when none. A
+   * miss is NOT proof that no PR exists (forks, search limits).
    */
   findByBranch(branch, headOwner) {
     const owner = headOwner ?? this.owner;
     const cacheKey = `${owner}:${branch}`;
     let p = this.byBranch.get(cacheKey);
     if (!p) {
-      const url = `${this.base}/repos/${this.owner}/${this.repo}/pulls${qs({
-        state: "all",
-        head: `${owner}:${branch}`,
-        sort: "updated",
-        direction: "desc",
-        per_page: 10
-      })}`;
-      p = requestJson(this.fetchFn, url, { headers: this.headers }).then((list) => {
-        const open = list.find((x) => x.state === "open");
-        const pick = open ?? list[0];
-        return pick ? toInfo(pick) : null;
-      });
+      const list = (state) => requestJson(
+        this.fetchFn,
+        `${this.base}/repos/${this.owner}/${this.repo}/pulls${qs({ state, head: `${owner}:${branch}`, sort: "updated", direction: "desc", per_page: 100 })}`,
+        { headers: this.headers }
+      ).then((l) => Array.isArray(l) ? l : []);
+      p = (async () => {
+        const open = (await list("open")).find((x) => x.state === "open");
+        if (open) return toInfo(open);
+        return lastClosed((await list("closed")).filter((x) => x.state === "closed").map(toInfo));
+      })();
       this.byBranch.set(cacheKey, p);
+    }
+    return p;
+  }
+};
+
+// src/bitbucket.ts
+function bbInfo(p) {
+  const open = p.state === "OPEN";
+  return {
+    number: p.id,
+    state: open ? "open" : "closed",
+    merged: p.state === "MERGED",
+    closedAt: !open && p.updated_on ? new Date(p.updated_on) : null,
+    headRef: p.source?.branch?.name,
+    title: p.title
+  };
+}
+var ALL_STATES = ["OPEN", "MERGED", "DECLINED", "SUPERSEDED"];
+var BitbucketPrs = class {
+  constructor(path, env, fetchFn, api) {
+    this.path = path;
+    this.fetchFn = fetchFn;
+    this.headers = authHeaders("bitbucket", env);
+    const [ws, name] = path.split("/");
+    this.repo = `${api}/repositories/${encodeURIComponent(ws ?? "")}/${encodeURIComponent(name ?? "")}`;
+  }
+  path;
+  fetchFn;
+  platform = "bitbucket";
+  byNumber = /* @__PURE__ */ new Map();
+  byBranch = /* @__PURE__ */ new Map();
+  repoInfo = null;
+  listAccess = null;
+  headers;
+  repo;
+  get(url) {
+    return requestJson(this.fetchFn, url, { headers: this.headers, redirect: "error" });
+  }
+  info() {
+    this.repoInfo ??= this.get(this.repo).then(
+      (r) => r ?? {},
+      () => null
+    );
+    return this.repoInfo;
+  }
+  async repoAccess() {
+    return await this.info() !== null;
+  }
+  async defaultBranch() {
+    const b = (await this.info())?.mainbranch?.name;
+    return typeof b === "string" && b ? b : void 0;
+  }
+  /** `GET .../pullrequests` (every state, one per page) answered 200 with a PR: the token can read pull requests. */
+  prAccess() {
+    const states = ALL_STATES.map((s) => `&state=${s}`).join("");
+    this.listAccess ??= this.get(`${this.repo}/pullrequests${qs({ pagelen: 1 })}${states}`).then(
+      (res) => Array.isArray(res?.values) && res.values.length > 0,
+      () => false
+    );
+    return this.listAccess;
+  }
+  getPull(id) {
+    let p = this.byNumber.get(id);
+    if (!p) {
+      p = this.get(`${this.repo}/pullrequests/${id}`).then(bbInfo, (e) => {
+        if (e instanceof HttpError && e.status === 404) return null;
+        throw e;
+      });
+      this.byNumber.set(id, p);
+    }
+    return p;
+  }
+  /**
+   * PRs whose source branch is `branch` IN THIS REPOSITORY: an open one (asked for on its own),
+   * else the merged or declined one that closed last. A fork's PR from a
+   * branch of the same name (merged or declined) must never decide this repository's preview: the
+   * query asks for this repository as the source, and the answer is checked again; a record
+   * without a source branch or repository never counts.
+   */
+  findByBranch(branch) {
+    let p = this.byBranch.get(branch);
+    if (!p) {
+      const q = `source.branch.name = ${JSON.stringify(branch)} AND source.repository.full_name = ${JSON.stringify(this.path)}`;
+      const url = (states) => `${this.repo}/pullrequests${qs({ q, sort: "-updated_on", pagelen: 50 })}${states.map((s) => `&state=${s}`).join("")}`;
+      const mine = (res) => (Array.isArray(res?.values) ? res.values : []).filter((x) => x.source?.branch?.name === branch && x.source.repository?.full_name?.toLowerCase() === this.path.toLowerCase());
+      p = (async () => {
+        const open = mine(await this.get(url(["OPEN"]))).find((x) => x.state === "OPEN");
+        if (open) return bbInfo(open);
+        const all = mine(await this.get(url(ALL_STATES)));
+        const stillOpen = all.find((x) => x.state === "OPEN");
+        if (stillOpen) return bbInfo(stillOpen);
+        return lastClosed(all.map(bbInfo));
+      })();
+      this.byBranch.set(branch, p);
     }
     return p;
   }
@@ -8009,21 +8139,43 @@ var GitLabMrs = class {
   access = null;
   /** The project's numeric id, from GET /projects/:id: a branch lookup only accepts MRs from it. */
   projectId = null;
+  project_ = null;
+  listAccess = null;
   headers;
   project;
   get(url) {
     return requestJson(this.fetchFn, url, { headers: this.headers, redirect: "error" });
   }
-  id() {
-    this.projectId ??= this.get(this.project).then(
-      (p) => typeof p?.id === "number" ? p.id : void 0,
-      () => void 0
+  info() {
+    this.project_ ??= this.get(this.project).then(
+      (p) => p ?? null,
+      () => null
     );
+    return this.project_;
+  }
+  id() {
+    this.projectId ??= this.info().then((p) => typeof p?.id === "number" ? p.id : void 0);
     return this.projectId;
   }
   repoAccess() {
     this.access ??= this.id().then((id) => id !== void 0);
     return this.access;
+  }
+  async defaultBranch() {
+    const b = (await this.info())?.default_branch;
+    return typeof b === "string" && b ? b : void 0;
+  }
+  /**
+   * `GET /projects/:id/merge_requests?state=all&per_page=1` answered 200 with an MR: the token
+   * can read merge requests. A public project whose MRs are members-only answers 200 to
+   * `GET /projects/:id` with no token, and 404 for each MR; that 404 proves nothing.
+   */
+  prAccess() {
+    this.listAccess ??= this.get(`${this.project}/merge_requests${qs({ state: "all", per_page: 1 })}`).then(
+      (list) => Array.isArray(list) && list.length > 0,
+      () => false
+    );
+    return this.listAccess;
   }
   getPull(iid) {
     let p = this.byNumber.get(iid);
@@ -8037,7 +8189,8 @@ var GitLabMrs = class {
     return p;
   }
   /**
-   * Merge requests whose source branch is `branch` IN THIS PROJECT, open preferred. A fork can
+   * Merge requests whose source branch is `branch` IN THIS PROJECT: an open one (asked for on
+   * its own, `state=opened`), else the closed or merged one that closed last. A fork can
    * have a branch of the same name, and its merged or closed MR must never decide this project's
    * preview, so an MR counts only when its `source_project_id` is this project's id (and a
    * record without a source branch or project never counts). GitLab names no fork owner the way
@@ -8046,13 +8199,19 @@ var GitLabMrs = class {
   findByBranch(branch) {
     let p = this.byBranch.get(branch);
     if (!p) {
-      const url = `${this.project}/merge_requests${qs({ source_branch: branch, state: "all", order_by: "updated_at", sort: "desc", per_page: 100 })}`;
-      p = Promise.all([this.id(), this.get(url)]).then(([id, list]) => {
+      const url = (state) => `${this.project}/merge_requests${qs({ source_branch: branch, state, order_by: "updated_at", sort: "desc", per_page: 100 })}`;
+      p = (async () => {
+        const id = await this.id();
         if (id === void 0) throw new Error("GitLab project id unknown (GET /projects/:id failed)");
-        const exact = (list ?? []).filter((m) => m.source_branch === branch && m.source_project_id === id);
-        const pick = exact.find((m) => m.state === "opened" || m.state === "locked") ?? exact[0];
-        return pick ? mrInfo(pick) : null;
-      });
+        const exact = (list) => (Array.isArray(list) ? list : []).filter((m) => m.source_branch === branch && m.source_project_id === id);
+        const isOpen = (m) => m.state === "opened" || m.state === "locked";
+        const open = exact(await this.get(url("opened"))).find(isOpen);
+        if (open) return mrInfo(open);
+        const all = exact(await this.get(url("all")));
+        const stillOpen = all.find(isOpen);
+        if (stillOpen) return mrInfo(stillOpen);
+        return lastClosed(all.map(mrInfo));
+      })();
       this.byBranch.set(branch, p);
     }
     return p;
@@ -8429,6 +8588,9 @@ function createVercel(settings, env, fetchFn) {
             prNumber: prId && /^\d+$/.test(prId) ? Number(prId) : void 0,
             gitBranch: d.meta?.githubCommitRef ?? d.meta?.gitlabCommitRef ?? d.meta?.bitbucketCommitRef,
             headOwner: d.meta?.githubCommitOrg,
+            // The repository the Vercel GitHub integration built it from: PR numbers are only
+            // looked up in that repository (a project re-linked from another repo keeps old previews).
+            repo: d.meta?.githubOrg && d.meta?.githubRepo ? { platform: "github", path: `${d.meta.githubOrg}/${d.meta.githubRepo}` } : void 0,
             meta: { state }
           });
         }
@@ -8492,6 +8654,7 @@ async function plan(opts) {
   const repo = opts.config.repo;
   const host = opts.config.host ?? (repo ? { platform: "github", path: `${repo.owner}/${repo.name}`, api: apiFor("github") } : void 0);
   const github = host ? prSource(host, env, fetchFn) : null;
+  const protectedBranches = opts.config.protectedBranches ?? DEFAULT_PROTECTED_BRANCHES.map(branchGlob);
   const verdicts = [];
   const errors = [...created.errors];
   for (const provider of providers) {
@@ -8502,7 +8665,7 @@ async function plan(opts) {
     try {
       const resources = await provider.list();
       for (const r of resources) {
-        const v = await classify(r, { settings, provider, github, protect: opts.config.protect, now });
+        const v = await classify(r, { settings, provider, github, protect: opts.config.protect, protectedBranches, now });
         if (opts.pr !== void 0 && v.prNumber !== opts.pr) continue;
         verdicts.push(v);
       }
@@ -8522,6 +8685,9 @@ async function plan(opts) {
 }
 async function apply(p, opts) {
   if (!opts.yes) throw new Error("apply needs explicit confirmation (--yes)");
+  if (opts.maxDeletes !== void 0 && !(Number.isSafeInteger(opts.maxDeletes) && opts.maxDeletes >= 0)) {
+    throw new Error(`maxDeletes must be a whole number 0 or more, got ${String(opts.maxDeletes)}`);
+  }
   const byId = new Map(p.providers.map((x) => [x.id, x]));
   const results = [];
   let deleted = 0;
@@ -8732,10 +8898,15 @@ ${HELP}`);
     }
   }
   const prArg = values.pr ?? values.mr;
-  const pr = prArg !== void 0 ? Number(prArg) : void 0;
-  if (pr !== void 0 && !Number.isInteger(pr)) {
-    return fail(2, "--pr must be a number");
+  if (prArg !== void 0 && !/^[1-9]\d{0,9}$/.test(prArg)) {
+    return fail(2, "--pr must be a PR (MR) number");
   }
+  const pr = prArg !== void 0 ? Number(prArg) : void 0;
+  const maxArg = values["max-deletes"];
+  if (maxArg !== void 0 && !/^\d{1,9}$/.test(maxArg)) {
+    return fail(2, `--max-deletes must be a whole number 0 or more, got "${oneLine(maxArg)}"`);
+  }
+  const max = maxArg !== void 0 ? Number(maxArg) : void 0;
   try {
     const env = io.env ?? process.env;
     const cwd = io.cwd ?? process.cwd();
@@ -8757,7 +8928,6 @@ ${HELP}`);
     outcome.toDelete = p.verdicts.filter((v) => v.action === "delete").length;
     let results;
     if (command === "apply") {
-      const max = values["max-deletes"] !== void 0 ? Number(values["max-deletes"]) : void 0;
       results = await apply(p, { yes: true, maxDeletes: max });
       outcome.deleted = results.filter((r) => r.deleted).length;
       outcome.failed = results.filter((r) => !r.deleted).length;

@@ -76,6 +76,32 @@ describe('pr command', () => {
     expect(ok).toMatchObject({ code: 0, overBudget: false });
   });
 
+  // Finding 8: in a pull_request run the checkout is the PR's, so is its .tollbook.yml.
+  it('in a pull_request run the budget comes from the base branch\'s .tollbook.yml, not the PR\'s', async () => {
+    const s = setup('budget_usd: 100\nrunner_map: { org-8core: self-hosted }'); // the PR's own copy
+    const m = world();
+    m.on('GET', `https://api.github.com/repos/example-org/shop/contents/.tollbook.yml?ref=main`, (c) => {
+      expect(c.headers.accept).toBe('application/vnd.github.raw+json');
+      return 'budget_usd: 0.25\nrunner_map: { org-8core: linux_8_core }\n';
+    });
+    const env = { ...s.io.env, GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'pull_request' };
+    const o = await run(['pr', '--pr', '42'], { ...s.io, env, fetch: m.fetch });
+    expect(o).toMatchObject({ code: 1, overBudget: true });
+    expect(s.err.join('\n')).toMatch(/read from the base branch main; the PR's own copy is not used/);
+    // A workflow_run (or local) run reads the checkout as before.
+    const local = await run(['pr', '--pr', '42'], { ...s.io, fetch: world().fetch });
+    expect(local).toMatchObject({ code: 0, overBudget: false });
+  });
+
+  it('in a pull_request run with no config on the base branch, the defaults apply', async () => {
+    const s = setup('budget_usd: 100');
+    const m = world();
+    m.on('GET', /\/contents\/\.tollbook\.yml\?ref=main$/, { status: 404, body: { message: 'Not Found' } });
+    const o = await run(['pr', '--pr', '42', '--budget', '0.01'], { ...s.io, env: { ...s.io.env, GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'pull_request_target' }, fetch: m.fetch });
+    expect(o).toMatchObject({ code: 1 });
+    expect(s.err.join('\n')).toMatch(/none there: defaults/);
+  });
+
   it('reads the PR number from the event payload and emits JSON', async () => {
     const s = setup();
     const ev = join(s.dir, 'event.json');

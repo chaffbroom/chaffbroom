@@ -1,8 +1,9 @@
 # Chaffbroom Tollbook weekly summary for GitLab CI: the most expensive pipelines and the
 # retried-job waste of the last days, in the job log, as an artifact and as an issue.
 # Runs in scheduled pipelines whose schedule description contains "tollbook", and from
-# Build > Pipelines > Run pipeline. Needs a masked CI/CD variable GITLAB_TOKEN (api scope;
-# read_api without the issue).
+# Build > Pipelines > Run pipeline, on protected refs only (the default branch). Token: CI/CD
+# variable TOLLBOOK_GITLAB_TOKEN (falls back to GITLAB_TOKEN): a project access token, Reporter,
+# api scope (read_api without the issue).
 spec:
   inputs:
     stage:
@@ -17,9 +18,9 @@ spec:
       default: true
       description: Also open an issue labelled tollbook.
     image:
-      default: node:22-alpine
+      default: node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a
     command:
-      default: "npx --yes chaffbroom@0.4.2"
+      default: "npx --yes chaffbroom@0.5.0"
 ---
 chaffbroom-tollbook-weekly:
   stage: $[[ inputs.stage ]]
@@ -28,11 +29,14 @@ chaffbroom-tollbook-weekly:
     GIT_DEPTH: "1"
     TOLLBOOK_ISSUE: "$[[ inputs.issue ]]"
   rules:
+    - if: $CI_COMMIT_REF_PROTECTED != "true"
+      when: never
     - if: $CI_PIPELINE_SOURCE == "schedule" && $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /tollbook/i
     - if: $CI_PIPELINE_SOURCE == "web"
       when: manual
       allow_failure: true
   script:
+    - if [ -n "${TOLLBOOK_GITLAB_TOKEN:-}" ]; then export GITLAB_TOKEN="$TOLLBOOK_GITLAB_TOKEN"; fi
     - set -- weekly --days "$[[ inputs.days ]]" --top "$[[ inputs.top ]]" --out tollbook-weekly.md
     - if [ "$TOLLBOOK_ISSUE" = "true" ]; then set -- "$@" --issue; fi
     - $[[ inputs.command ]] tollbook "$@"

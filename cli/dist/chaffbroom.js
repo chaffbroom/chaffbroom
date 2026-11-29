@@ -7389,8 +7389,8 @@ var BRAND = {
   sourceActionRef: "chaffbroom/chaffbroom/tollbook@v0",
   /** Default config file name, at the repository root. */
   configFile: ".tollbook.yml",
-  version: "0.4.2",
-  userAgent: "chaffbroom-tollbook/0.4.2 (+https://github.com/chaffbroom/chaffbroom/tree/main/tollbook#readme)",
+  version: "0.5.0",
+  userAgent: "chaffbroom-tollbook/0.5.0 (+https://github.com/chaffbroom/chaffbroom/tree/main/tollbook#readme)",
   /**
    * Hidden HTML comment that starts the sticky PR comment. The comment is ours only when it
    * starts with this AND was written by the identity we post as. Changing it orphans old comments.
@@ -7412,6 +7412,23 @@ var DEFAULT_CONFIG = {
   weekly: { days: 7, top: 5 },
   maxRuns: 500
 };
+function ignoreList(v) {
+  if (v === void 0 || v === null) return [];
+  if (!Array.isArray(v)) throw new ConfigError("ignore_workflows must be a list of workflow files (e.g. .github/workflows/tollbook-pr.yml) or workflow ids");
+  return v.map((e) => {
+    const s = String(e).trim();
+    if (/^\d+$/.test(s) || /\.ya?ml$/i.test(s)) return s;
+    throw new ConfigError(
+      `ignore_workflows entry "${s}" is not a workflow file or id: since 0.5.0 workflows are matched by their file (e.g. .github/workflows/tollbook-pr.yml), not by name, which a PR can change`
+    );
+  });
+}
+function isIgnored(run3, entries) {
+  if (!entries.length) return false;
+  const path = (run3.path ?? "").replace(/@.*$/, "");
+  const file = path.split("/").pop() ?? "";
+  return entries.some((e) => /^\d+$/.test(e) ? run3.workflow_id !== void 0 && run3.workflow_id !== 0 && run3.workflow_id === Number(e) : path !== "" && (e === path || !e.includes("/") && e === file));
+}
 function parseConfig(text) {
   let raw;
   try {
@@ -7430,7 +7447,7 @@ function parseConfig(text) {
   return {
     budgetUsd: budget,
     runnerMap,
-    ignoreWorkflows: Array.isArray(raw.ignore_workflows) ? raw.ignore_workflows.map(String) : [],
+    ignoreWorkflows: ignoreList(raw.ignore_workflows),
     weekly: { days: Number(raw.weekly?.days ?? 7), top: Number(raw.weekly?.top ?? 5) },
     pricesFile: raw.prices_file,
     maxRuns: Number(raw.max_runs ?? 500)
@@ -7607,6 +7624,21 @@ var GitHub = class {
   }
   getRepo() {
     return this.get(this.url(""));
+  }
+  /**
+   * A file of the repository at `ref` (a branch), as text; null when there is none (404).
+   * Used for the config of the PR's base branch, which the PR cannot change.
+   */
+  async getFile(path, ref) {
+    const enc = path.replace(/^\.\//, "").split("/").map(encodeURIComponent).join("/");
+    try {
+      const body = await requestJson(this.fetchFn, this.url(`/contents/${enc}`, { ref }), { headers: { ...this.headers, accept: "application/vnd.github.raw+json" } });
+      if (body === void 0 || body === null) return "";
+      return typeof body === "string" ? body : JSON.stringify(body);
+    } catch (e) {
+      if (e instanceof HttpError && e.status === 404) return null;
+      throw e;
+    }
   }
   getPull(n) {
     return this.get(this.url(`/pulls/${n}`));
@@ -8021,7 +8053,7 @@ function summarize(inputs, pricing, ignoreWorkflows = []) {
   const unknownLabels = /* @__PURE__ */ new Set();
   const unverifiedLabels = /* @__PURE__ */ new Set();
   for (const input of inputs) {
-    if (ignoreWorkflows.includes(workflowName(input.run))) continue;
+    if (isIgnored(input.run, ignoreWorkflows)) continue;
     s.runs++;
     if (input.run.run_attempt > 1) s.rerunRuns++;
     if (input.run.conclusion === "cancelled") s.cancelledRuns++;
@@ -8080,7 +8112,7 @@ function prsForUnlinkedRuns(runs, pulls) {
   return out;
 }
 function weekly(inputs, pricing, since, until, ignoreWorkflows = [], prByRun = /* @__PURE__ */ new Map()) {
-  const kept = inputs.filter((i) => !ignoreWorkflows.includes(workflowName(i.run)));
+  const kept = inputs.filter((i) => !isIgnored(i.run, ignoreWorkflows));
   const totals = summarize(kept, pricing);
   const wfs = /* @__PURE__ */ new Map();
   const prs = /* @__PURE__ */ new Map();
@@ -8839,6 +8871,9 @@ function resolveRepo(v, env, cwd) {
   const api = platform === "gitlab" ? gitlabApi(glUrl) : apiFor(platform);
   return { platform, path: checkPath(platform, path), api };
 }
+function prControlledCheckout(env) {
+  return env.GITHUB_ACTIONS === "true" && /^pull_request/.test(env.GITHUB_EVENT_NAME ?? "");
+}
 function prFromEvent(env) {
   if (!env.GITHUB_EVENT_PATH) return void 0;
   try {
@@ -8952,10 +8987,24 @@ ${HELP}`);
       if (!prNumber || !Number.isInteger(prNumber)) throw new ConfigError("PR number unknown: pass --pr N");
       const budget = v.budget !== void 0 ? Number(v.budget) : void 0;
       if (budget !== void 0 && !(budget >= 0)) throw new ConfigError("--budget must be a number of USD");
-      const res = await prCost(gh, prNumber, config, table, budget);
+      let prConfig = config;
+      let prTable = table;
+      if (prControlledCheckout(env)) {
+        const baseRef = (await gh.getPull(prNumber)).base.ref;
+        const file = (v.config ?? BRAND.configFile).replace(/^\.\//, "");
+        const text = await gh.getFile(file, baseRef);
+        prConfig = text === null ? { ...DEFAULT_CONFIG } : parseConfig(text);
+        if (prConfig.pricesFile) {
+          err(`warning: prices_file is read from the checkout, which this PR controls; the bundled prices are used`);
+          prConfig = { ...prConfig, pricesFile: void 0 };
+        }
+        if (!v.prices) prTable = loadPriceTable(void 0, platform);
+        err(`note: ${file} read from the base branch ${oneLine(baseRef)}${text === null ? " (none there: defaults)" : ""}; the PR's own copy is not used`);
+      }
+      const res = await prCost(gh, prNumber, prConfig, prTable, budget);
       if (v.net) await addNet(gh, res.summary, now);
-      const effectiveBudget = budget ?? config.budgetUsd;
-      const md = prComment(res.summary, { pr: prNumber, table, budgetUsd: effectiveBudget, checkedAt: now });
+      const effectiveBudget = budget ?? prConfig.budgetUsd;
+      const md = prComment(res.summary, { pr: prNumber, table: prTable, budgetUsd: effectiveBudget, checkedAt: now });
       const outcome = {
         code: 0,
         costUsd: res.summary.totalMicros / 1e6,
@@ -9105,8 +9154,8 @@ var BRAND2 = {
   sourceActionRef: "chaffbroom/chaffbroom/winnow@v0",
   /** Default config file name, at the repository root. */
   configFile: ".winnow.yml",
-  version: "0.4.2",
-  userAgent: "chaffbroom-winnow/0.4.2 (+https://github.com/chaffbroom/chaffbroom/tree/main/winnow#readme)"
+  version: "0.5.0",
+  userAgent: "chaffbroom-winnow/0.5.0 (+https://github.com/chaffbroom/chaffbroom/tree/main/winnow#readme)"
 };
 
 // ../winnow/src/config.ts
@@ -9224,6 +9273,21 @@ var PROVIDER_IDS = [
 
 // ../winnow/src/config.ts
 var DEFAULT_PR_PATTERN = "(?:^|[^a-z0-9])(?:pr|pull)[-_/]?(\\d+)(?![0-9])";
+var DEFAULT_PROTECTED_BRANCHES = ["main", "master", "trunk", "develop", "development", "dev", "next", "staging", "stage", "production", "prod", "release/*", "releases/*"];
+function branchGlob(pattern) {
+  return new RegExp(`^${pattern.split("*").map((p) => p.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`);
+}
+var TOKEN_ENV_RULES = {
+  neon: /NEON/,
+  supabase: /SUPABASE/,
+  vercel: /VERCEL/,
+  fly: /FLY/,
+  railway: /RAILWAY/,
+  cloudflare_pages: /CLOUDFLARE|(?:^|_)CF(?:_|$)/,
+  cloudflare_workers: /CLOUDFLARE|(?:^|_)CF(?:_|$)/,
+  gitlab_environments: /GITLAB/
+};
+var BOOLEAN_OPTIONS = /* @__PURE__ */ new Set(["ephemeral_only"]);
 var RESERVED_KEYS = /* @__PURE__ */ new Set(["enabled", "ttl", "grace_after_close", "reap_unmapped", "reap_open", "pr_pattern", "branch_pattern"]);
 var ConfigError2 = class extends Error {
   name = "ConfigError";
@@ -9233,7 +9297,25 @@ var MissingTokenError = class extends Error {
 };
 function bool(v, key) {
   if (typeof v === "boolean") return v;
-  throw new Error(`${key} must be true or false, got ${JSON.stringify(v)}`);
+  throw new ConfigError2(`${key} must be true or false (a YAML boolean, unquoted), got ${JSON.stringify(v)}`);
+}
+function originOf(url) {
+  if (!url) return void 0;
+  try {
+    return new URL(url).origin;
+  } catch {
+    return void 0;
+  }
+}
+function checkGitLabUrl(url, env, key) {
+  const origin = originOf(url);
+  const allowed = new Set(["https://gitlab.com", originOf(env.GITLAB_CI === "true" ? env.CI_SERVER_URL : void 0), originOf(env.GITLAB_URL)].filter(Boolean));
+  if (!origin || !allowed.has(origin)) {
+    throw new ConfigError2(
+      `${key} "${url}" is not gitlab.com or the GitLab server of this environment (CI_SERVER_URL in GitLab CI, or GITLAB_URL): set GITLAB_URL to use a self-managed server outside GitLab CI`
+    );
+  }
+  return url;
 }
 function parseConfig2(text, env = process.env) {
   let raw;
@@ -9252,7 +9334,9 @@ function parseConfig2(text, env = process.env) {
     named.push({ platform: "github", path: checkPath2("github", s), api: apiFor2("github") });
   }
   if (raw.gitlab?.project !== void 0) {
-    named.push({ platform: "gitlab", path: checkPath2("gitlab", String(raw.gitlab.project)), api: gitlabApi2(raw.gitlab.url ? String(raw.gitlab.url) : void 0) });
+    const fileUrl = raw.gitlab.url ? checkGitLabUrl(String(raw.gitlab.url), env, "gitlab.url") : void 0;
+    const envUrl = env.GITLAB_CI === "true" ? env.CI_SERVER_URL : env.GITLAB_URL;
+    named.push({ platform: "gitlab", path: checkPath2("gitlab", String(raw.gitlab.project)), api: gitlabApi2(fileUrl ?? envUrl) });
   } else if (raw.gitlab?.url !== void 0) throw new ConfigError2("gitlab.url needs gitlab.project");
   if (raw.bitbucket?.repo !== void 0) named.push({ platform: "bitbucket", path: checkPath2("bitbucket", String(raw.bitbucket.repo)), api: apiFor2("bitbucket") });
   if (named.length > 1) throw new ConfigError2("name one repository: github.repo, gitlab.project or bitbucket.repo, not more than one");
@@ -9263,6 +9347,12 @@ function parseConfig2(text, env = process.env) {
     repo = { owner, name };
   }
   const defaults = raw.defaults ?? {};
+  if (typeof defaults !== "object" || Array.isArray(defaults)) throw new ConfigError2("defaults must be a mapping");
+  try {
+    for (const k of ["reap_unmapped", "reap_open"]) if (defaults[k] !== void 0) bool(defaults[k], k);
+  } catch (e) {
+    throw new ConfigError2(`defaults.${e.message}`);
+  }
   const providers = {};
   const rawProviders = raw.providers ?? {};
   if (typeof rawProviders !== "object") throw new ConfigError2("providers must be a mapping");
@@ -9271,14 +9361,23 @@ function parseConfig2(text, env = process.env) {
       throw new ConfigError2(`unknown provider "${key}" (known: ${PROVIDER_IDS.join(", ")})`);
     }
     const v = value ?? {};
+    if (typeof v !== "object" || Array.isArray(v)) throw new ConfigError2(`providers.${key} must be a mapping`);
     const options = {};
     for (const [k, o] of Object.entries(v)) if (!RESERVED_KEYS.has(k)) options[k] = o;
     try {
+      for (const k of BOOLEAN_OPTIONS) if (options[k] !== void 0) bool(options[k], k);
+      if (options.token_env !== void 0) {
+        const name = String(options.token_env);
+        if (!/^[A-Z][A-Z0-9_]*(?:TOKEN|KEY)$/.test(name) || !TOKEN_ENV_RULES[key].test(name)) {
+          throw new ConfigError2(`token_env "${name}" is not allowed: it must be an upper-case variable that names the provider and ends in TOKEN or KEY (e.g. ${key === "gitlab_environments" ? "WINNOW_GITLAB_TOKEN" : `${key.split("_")[0].toUpperCase()}_TOKEN`})`);
+        }
+      }
+      if (options.url !== void 0) checkGitLabUrl(String(options.url), env, "url");
       providers[key] = {
-        enabled: v.enabled !== false,
+        enabled: bool(v.enabled ?? true, "enabled"),
         ttlMs: parseDuration(v.ttl ?? defaults.ttl ?? "7d"),
         graceAfterCloseMs: parseDuration(v.grace_after_close ?? defaults.grace_after_close ?? "0m") ?? 0,
-        reapUnmapped: Boolean(v.reap_unmapped ?? defaults.reap_unmapped ?? false),
+        reapUnmapped: bool(v.reap_unmapped ?? defaults.reap_unmapped ?? false, "reap_unmapped"),
         reapOpen: bool(v.reap_open ?? defaults.reap_open ?? false, "reap_open"),
         prPattern: new RegExp(v.pr_pattern ?? defaults.pr_pattern ?? DEFAULT_PR_PATTERN, "i"),
         branchPattern: v.branch_pattern ? new RegExp(v.branch_pattern) : void 0,
@@ -9289,7 +9388,14 @@ function parseConfig2(text, env = process.env) {
     }
   }
   const protect = Array.isArray(raw.protect) ? raw.protect.map(String) : [];
-  return { repo, host, protect, providers };
+  let branches = DEFAULT_PROTECTED_BRANCHES;
+  if (raw.protected_branches !== void 0) {
+    if (!Array.isArray(raw.protected_branches) || !raw.protected_branches.every((b) => typeof b === "string" && b !== "")) {
+      throw new ConfigError2('protected_branches must be a list of branch names (`*` matches any characters), e.g. [main, develop, "release/*"]');
+    }
+    branches = raw.protected_branches;
+  }
+  return { repo, host, protect, protectedBranches: branches.map(branchGlob), providers };
 }
 async function loadConfig2(path, env = process.env) {
   let text;
@@ -9332,6 +9438,7 @@ function mdText2(s, max = MAX_INLINE2) {
 }
 
 // ../winnow/src/classify.ts
+var CLOSE_SLACK_MS = 5 * 6e4;
 function matchNumber(re, ...texts) {
   for (const t of texts) {
     if (!t) continue;
@@ -9346,17 +9453,17 @@ function isProtectedName(name, branch, protect) {
 async function findPr(resource, settings, github, branch, label) {
   const byNumber = async (n) => {
     const pr = await github.getPull(n);
-    return pr ? { kind: "found", pr } : { kind: "number-404", prNumber: n };
+    return pr ? { kind: "found", pr, via: "number" } : { kind: "number-404", prNumber: n };
   };
   try {
     if (resource.prNumber !== void 0) return await byNumber(resource.prNumber);
     const fromName = matchNumber(settings.prPattern, resource.name, branch, label);
     if (branch) {
       const byBranch = await github.findByBranch(branch) ?? (resource.headOwner ? await github.findByBranch(branch, resource.headOwner) : null);
-      if (byBranch) return { kind: "found", pr: byBranch };
+      if (byBranch) return { kind: "found", pr: byBranch, via: "branch" };
       if (fromName !== void 0) {
         const pr = await github.getPull(fromName);
-        if (pr && pr.headRef === branch) return { kind: "found", pr };
+        if (pr && pr.headRef === branch) return { kind: "found", pr, via: "branch" };
       }
       return { kind: "branch-miss" };
     }
@@ -9379,6 +9486,16 @@ async function classify(resource, ctx) {
     const m = settings.branchPattern.exec(resource.name);
     if (m?.[1]) branch = m[1];
   }
+  const longLived = (ctx.protectedBranches ?? []).some((re) => re.test(resource.name) || branch !== void 0 && re.test(branch));
+  if (longLived) return { ...base, note: "protected (long-lived branch: protected_branches)" };
+  if (ctx.github && await ctx.github.repoAccess()) {
+    const def = await ctx.github.defaultBranch();
+    if (def !== void 0 && (branch === def || resource.name === def)) return { ...base, note: "protected (the default branch)" };
+  }
+  const host = ctx.github;
+  if (host && resource.repo && (resource.repo.platform !== host.platform || resource.repo.path.toLowerCase() !== host.path.toLowerCase())) {
+    return { ...base, note: `built from ${resource.repo.platform} ${resource.repo.path}, not ${host.path}; kept` };
+  }
   const reasons = [];
   let pr;
   let prNumber;
@@ -9386,6 +9503,7 @@ async function classify(resource, ctx) {
   const hasMapping = resource.prNumber !== void 0 || branch !== void 0 || matchNumber(settings.prPattern, resource.name, label) !== void 0;
   let unverified = false;
   let branchMiss = false;
+  let reusedNote;
   if (ctx.github && hasMapping) {
     if (!await ctx.github.repoAccess()) {
       unverified = true;
@@ -9395,13 +9513,23 @@ async function classify(resource, ctx) {
       if (found.kind === "failed") {
         return { ...base, unverified: false, note: `${TERMS2[ctx.github.platform].pr} lookup failed (${found.error}); kept` };
       }
+      const t2 = TERMS2[ctx.github.platform];
+      if (found.kind === "number-404" && !await ctx.github.prAccess()) {
+        return {
+          ...base,
+          prNumber: found.prNumber,
+          note: `${t2.pr} ${t2.ref}${found.prNumber} not found, but this token is not proven to read ${t2.pr}s (the ${t2.pr} list was empty or unreadable): state unknown; kept`
+        };
+      }
+      const reused = found.kind === "found" && found.via === "branch" && found.pr.state === "closed" && !(resource.createdAt && found.pr.closedAt && resource.createdAt.getTime() <= found.pr.closedAt.getTime() + CLOSE_SLACK_MS);
       if (found.kind === "number-404") {
         prNumber = found.prNumber;
         reasons.push("pr-missing");
         prSettled = true;
-      } else if (found.kind === "branch-miss") {
+      } else if (found.kind === "branch-miss" || reused) {
         branchMiss = true;
         reasons.push("no-pr-mapping");
+        if (reused && found.kind === "found") reusedNote = `the branch's last ${t2.pr} ${t2.ref}${found.pr.number} closed before this preview was made (a reused or long-lived branch)`;
       } else {
         pr = found.pr;
         prNumber = pr.number;
@@ -9419,14 +9547,16 @@ async function classify(resource, ctx) {
   if (settings.ttlMs !== null && ageMs !== null && ageMs > settings.ttlMs) reasons.push("ttl-expired");
   const verdict = { ...base, reasons, orphan: reasons.length > 0, pr, prNumber: pr?.number ?? prNumber, ...unverified ? { unverified } : {} };
   if (!verdict.orphan) return unverified ? { ...verdict, note: `${TERMS2[ctx.github?.platform ?? "github"].pr} state unverified (no repo access with this token); kept` } : verdict;
+  const t = TERMS2[ctx.github?.platform ?? "github"];
+  if (reasons.includes("no-pr-mapping") && !settings.reapUnmapped) {
+    const why = reusedNote ?? (branchMiss ? `no ${t.pr} found for the branch` : "unmapped");
+    return { ...verdict, action: "keep", note: `${why}; a resource with no ${t.pr} is never deleted unless reap_unmapped: true` };
+  }
   const prRule = reasons.some((r) => r === "pr-merged" || r === "pr-closed" || r === "pr-missing");
-  if (!prRule && reasons.includes("ttl-expired") && hasMapping && !prSettled && !settings.reapOpen && !(branchMiss && settings.reapUnmapped)) {
-    const t = TERMS2[ctx.github?.platform ?? "github"];
-    const note = pr?.state === "open" ? `${t.pr} ${t.ref}${pr.number} is open` : branchMiss ? `no ${t.pr} found for the branch` : `${t.pr} state unknown (no ${t.label} access)`;
+  if (!prRule && reasons.includes("ttl-expired") && hasMapping && !branchMiss && !prSettled && !settings.reapOpen) {
+    const note = pr?.state === "open" ? `${t.pr} ${t.ref}${pr.number} is open` : `${t.pr} state unknown (no ${t.label} access)`;
     return { ...verdict, action: "keep", note: `${note}; TTL does not delete open-${t.pr} previews (set reap_open: true)` };
   }
-  const deletable = reasons.some((r) => r !== "no-pr-mapping") || settings.reapUnmapped;
-  if (!deletable) return { ...verdict, action: "keep", note: "unmapped; set reap_unmapped: true to delete" };
   if (!ctx.provider.supportsDelete) return { ...verdict, action: "report-only", note: "provider has no delete API" };
   return { ...verdict, action: "delete" };
 }
@@ -9477,79 +9607,6 @@ function qs2(params) {
   const s = sp.toString();
   return s ? `?${s}` : "";
 }
-
-// ../winnow/src/bitbucket.ts
-function bbInfo(p) {
-  const open = p.state === "OPEN";
-  return {
-    number: p.id,
-    state: open ? "open" : "closed",
-    merged: p.state === "MERGED",
-    closedAt: !open && p.updated_on ? new Date(p.updated_on) : null,
-    headRef: p.source?.branch?.name,
-    title: p.title
-  };
-}
-var ALL_STATES = ["OPEN", "MERGED", "DECLINED", "SUPERSEDED"];
-var BitbucketPrs = class {
-  constructor(path, env, fetchFn, api) {
-    this.path = path;
-    this.fetchFn = fetchFn;
-    this.headers = authHeaders2("bitbucket", env);
-    const [ws, name] = path.split("/");
-    this.repo = `${api}/repositories/${encodeURIComponent(ws ?? "")}/${encodeURIComponent(name ?? "")}`;
-  }
-  path;
-  fetchFn;
-  platform = "bitbucket";
-  byNumber = /* @__PURE__ */ new Map();
-  byBranch = /* @__PURE__ */ new Map();
-  access = null;
-  headers;
-  repo;
-  get(url) {
-    return requestJson2(this.fetchFn, url, { headers: this.headers, redirect: "error" });
-  }
-  repoAccess() {
-    this.access ??= this.get(this.repo).then(
-      () => true,
-      () => false
-    );
-    return this.access;
-  }
-  getPull(id) {
-    let p = this.byNumber.get(id);
-    if (!p) {
-      p = this.get(`${this.repo}/pullrequests/${id}`).then(bbInfo, (e) => {
-        if (e instanceof HttpError2 && e.status === 404) return null;
-        throw e;
-      });
-      this.byNumber.set(id, p);
-    }
-    return p;
-  }
-  /**
-   * PRs whose source branch is `branch` IN THIS REPOSITORY, open preferred. A fork's PR from a
-   * branch of the same name (merged or declined) must never decide this repository's preview: the
-   * query asks for this repository as the source, and the answer is checked again; a record
-   * without a source branch or repository never counts.
-   */
-  findByBranch(branch) {
-    let p = this.byBranch.get(branch);
-    if (!p) {
-      const q = `source.branch.name = ${JSON.stringify(branch)} AND source.repository.full_name = ${JSON.stringify(this.path)}`;
-      const states = ALL_STATES.map((s) => `&state=${s}`).join("");
-      const url = `${this.repo}/pullrequests${qs2({ q, sort: "-updated_on", pagelen: 20 })}${states}`;
-      p = this.get(url).then((res) => {
-        const list = (res?.values ?? []).filter((x) => x.source?.branch?.name === branch && x.source.repository?.full_name?.toLowerCase() === this.path.toLowerCase());
-        const pick = list.find((x) => x.state === "OPEN") ?? list[0];
-        return pick ? bbInfo(pick) : null;
-      });
-      this.byBranch.set(branch, p);
-    }
-    return p;
-  }
-};
 
 // ../winnow/src/endpoints.ts
 var ENDPOINTS = {
@@ -9616,6 +9673,13 @@ function toInfo(p) {
     title: p.title
   };
 }
+function lastClosed(list) {
+  let best = null;
+  for (const x of list) {
+    if (!best || (x.closedAt?.getTime() ?? -Infinity) > (best.closedAt?.getTime() ?? -Infinity)) best = x;
+  }
+  return best;
+}
 var GitHubPrs = class {
   constructor(owner, repo, token, fetchFn, base = ENDPOINTS.github.base) {
     this.owner = owner;
@@ -9635,7 +9699,8 @@ var GitHubPrs = class {
   platform = "github";
   byNumber = /* @__PURE__ */ new Map();
   byBranch = /* @__PURE__ */ new Map();
-  access = null;
+  repoInfo = null;
+  listAccess = null;
   headers;
   /**
    * True only when `GET /repos/{o}/{r}` answered 200 with this token. Checked once per run; any
@@ -9645,12 +9710,33 @@ var GitHubPrs = class {
   get path() {
     return `${this.owner}/${this.repo}`;
   }
-  repoAccess() {
-    this.access ??= requestJson2(this.fetchFn, `${this.base}/repos/${this.owner}/${this.repo}`, { headers: this.headers }).then(
-      () => true,
+  info() {
+    this.repoInfo ??= requestJson2(this.fetchFn, `${this.base}/repos/${this.owner}/${this.repo}`, { headers: this.headers }).then(
+      (r) => r ?? {},
+      () => null
+    );
+    return this.repoInfo;
+  }
+  async repoAccess() {
+    return await this.info() !== null;
+  }
+  async defaultBranch() {
+    const b = (await this.info())?.default_branch;
+    return typeof b === "string" && b ? b : void 0;
+  }
+  /**
+   * `GET /pulls?state=all&per_page=1` answered 200 with a PR: the token can read pull requests.
+   * A fine-grained token without "Pull requests: read" gets an error or nothing, and then a 404
+   * on one PR number proves nothing.
+   */
+  prAccess() {
+    this.listAccess ??= requestJson2(this.fetchFn, `${this.base}/repos/${this.owner}/${this.repo}/pulls${qs2({ state: "all", per_page: 1 })}`, {
+      headers: this.headers
+    }).then(
+      (list) => Array.isArray(list) && list.length > 0,
       () => false
     );
-    return this.access;
+    return this.listAccess;
   }
   /** null = no such PR (404). Any other error throws. */
   getPull(number) {
@@ -9667,27 +9753,120 @@ var GitHubPrs = class {
     return p;
   }
   /**
-   * Most recently updated PR (any state) whose head is `owner:branch` (owner defaults to the
-   * repo's); null when none. A miss is NOT proof that no PR exists (forks, search limits).
+   * The PR whose head is `owner:branch` (owner defaults to the repo's): an open one, asked for on
+   * its own (`state=open`), else of the closed ones the one that closed last; null when none. A
+   * miss is NOT proof that no PR exists (forks, search limits).
    */
   findByBranch(branch, headOwner) {
     const owner = headOwner ?? this.owner;
     const cacheKey = `${owner}:${branch}`;
     let p = this.byBranch.get(cacheKey);
     if (!p) {
-      const url = `${this.base}/repos/${this.owner}/${this.repo}/pulls${qs2({
-        state: "all",
-        head: `${owner}:${branch}`,
-        sort: "updated",
-        direction: "desc",
-        per_page: 10
-      })}`;
-      p = requestJson2(this.fetchFn, url, { headers: this.headers }).then((list) => {
-        const open = list.find((x) => x.state === "open");
-        const pick = open ?? list[0];
-        return pick ? toInfo(pick) : null;
-      });
+      const list = (state) => requestJson2(
+        this.fetchFn,
+        `${this.base}/repos/${this.owner}/${this.repo}/pulls${qs2({ state, head: `${owner}:${branch}`, sort: "updated", direction: "desc", per_page: 100 })}`,
+        { headers: this.headers }
+      ).then((l) => Array.isArray(l) ? l : []);
+      p = (async () => {
+        const open = (await list("open")).find((x) => x.state === "open");
+        if (open) return toInfo(open);
+        return lastClosed((await list("closed")).filter((x) => x.state === "closed").map(toInfo));
+      })();
       this.byBranch.set(cacheKey, p);
+    }
+    return p;
+  }
+};
+
+// ../winnow/src/bitbucket.ts
+function bbInfo(p) {
+  const open = p.state === "OPEN";
+  return {
+    number: p.id,
+    state: open ? "open" : "closed",
+    merged: p.state === "MERGED",
+    closedAt: !open && p.updated_on ? new Date(p.updated_on) : null,
+    headRef: p.source?.branch?.name,
+    title: p.title
+  };
+}
+var ALL_STATES = ["OPEN", "MERGED", "DECLINED", "SUPERSEDED"];
+var BitbucketPrs = class {
+  constructor(path, env, fetchFn, api) {
+    this.path = path;
+    this.fetchFn = fetchFn;
+    this.headers = authHeaders2("bitbucket", env);
+    const [ws, name] = path.split("/");
+    this.repo = `${api}/repositories/${encodeURIComponent(ws ?? "")}/${encodeURIComponent(name ?? "")}`;
+  }
+  path;
+  fetchFn;
+  platform = "bitbucket";
+  byNumber = /* @__PURE__ */ new Map();
+  byBranch = /* @__PURE__ */ new Map();
+  repoInfo = null;
+  listAccess = null;
+  headers;
+  repo;
+  get(url) {
+    return requestJson2(this.fetchFn, url, { headers: this.headers, redirect: "error" });
+  }
+  info() {
+    this.repoInfo ??= this.get(this.repo).then(
+      (r) => r ?? {},
+      () => null
+    );
+    return this.repoInfo;
+  }
+  async repoAccess() {
+    return await this.info() !== null;
+  }
+  async defaultBranch() {
+    const b = (await this.info())?.mainbranch?.name;
+    return typeof b === "string" && b ? b : void 0;
+  }
+  /** `GET .../pullrequests` (every state, one per page) answered 200 with a PR: the token can read pull requests. */
+  prAccess() {
+    const states = ALL_STATES.map((s) => `&state=${s}`).join("");
+    this.listAccess ??= this.get(`${this.repo}/pullrequests${qs2({ pagelen: 1 })}${states}`).then(
+      (res) => Array.isArray(res?.values) && res.values.length > 0,
+      () => false
+    );
+    return this.listAccess;
+  }
+  getPull(id) {
+    let p = this.byNumber.get(id);
+    if (!p) {
+      p = this.get(`${this.repo}/pullrequests/${id}`).then(bbInfo, (e) => {
+        if (e instanceof HttpError2 && e.status === 404) return null;
+        throw e;
+      });
+      this.byNumber.set(id, p);
+    }
+    return p;
+  }
+  /**
+   * PRs whose source branch is `branch` IN THIS REPOSITORY: an open one (asked for on its own),
+   * else the merged or declined one that closed last. A fork's PR from a
+   * branch of the same name (merged or declined) must never decide this repository's preview: the
+   * query asks for this repository as the source, and the answer is checked again; a record
+   * without a source branch or repository never counts.
+   */
+  findByBranch(branch) {
+    let p = this.byBranch.get(branch);
+    if (!p) {
+      const q = `source.branch.name = ${JSON.stringify(branch)} AND source.repository.full_name = ${JSON.stringify(this.path)}`;
+      const url = (states) => `${this.repo}/pullrequests${qs2({ q, sort: "-updated_on", pagelen: 50 })}${states.map((s) => `&state=${s}`).join("")}`;
+      const mine = (res) => (Array.isArray(res?.values) ? res.values : []).filter((x) => x.source?.branch?.name === branch && x.source.repository?.full_name?.toLowerCase() === this.path.toLowerCase());
+      p = (async () => {
+        const open = mine(await this.get(url(["OPEN"]))).find((x) => x.state === "OPEN");
+        if (open) return bbInfo(open);
+        const all = mine(await this.get(url(ALL_STATES)));
+        const stillOpen = all.find((x) => x.state === "OPEN");
+        if (stillOpen) return bbInfo(stillOpen);
+        return lastClosed(all.map(bbInfo));
+      })();
+      this.byBranch.set(branch, p);
     }
     return p;
   }
@@ -9723,21 +9902,43 @@ var GitLabMrs = class {
   access = null;
   /** The project's numeric id, from GET /projects/:id: a branch lookup only accepts MRs from it. */
   projectId = null;
+  project_ = null;
+  listAccess = null;
   headers;
   project;
   get(url) {
     return requestJson2(this.fetchFn, url, { headers: this.headers, redirect: "error" });
   }
-  id() {
-    this.projectId ??= this.get(this.project).then(
-      (p) => typeof p?.id === "number" ? p.id : void 0,
-      () => void 0
+  info() {
+    this.project_ ??= this.get(this.project).then(
+      (p) => p ?? null,
+      () => null
     );
+    return this.project_;
+  }
+  id() {
+    this.projectId ??= this.info().then((p) => typeof p?.id === "number" ? p.id : void 0);
     return this.projectId;
   }
   repoAccess() {
     this.access ??= this.id().then((id) => id !== void 0);
     return this.access;
+  }
+  async defaultBranch() {
+    const b = (await this.info())?.default_branch;
+    return typeof b === "string" && b ? b : void 0;
+  }
+  /**
+   * `GET /projects/:id/merge_requests?state=all&per_page=1` answered 200 with an MR: the token
+   * can read merge requests. A public project whose MRs are members-only answers 200 to
+   * `GET /projects/:id` with no token, and 404 for each MR; that 404 proves nothing.
+   */
+  prAccess() {
+    this.listAccess ??= this.get(`${this.project}/merge_requests${qs2({ state: "all", per_page: 1 })}`).then(
+      (list) => Array.isArray(list) && list.length > 0,
+      () => false
+    );
+    return this.listAccess;
   }
   getPull(iid) {
     let p = this.byNumber.get(iid);
@@ -9751,7 +9952,8 @@ var GitLabMrs = class {
     return p;
   }
   /**
-   * Merge requests whose source branch is `branch` IN THIS PROJECT, open preferred. A fork can
+   * Merge requests whose source branch is `branch` IN THIS PROJECT: an open one (asked for on
+   * its own, `state=opened`), else the closed or merged one that closed last. A fork can
    * have a branch of the same name, and its merged or closed MR must never decide this project's
    * preview, so an MR counts only when its `source_project_id` is this project's id (and a
    * record without a source branch or project never counts). GitLab names no fork owner the way
@@ -9760,13 +9962,19 @@ var GitLabMrs = class {
   findByBranch(branch) {
     let p = this.byBranch.get(branch);
     if (!p) {
-      const url = `${this.project}/merge_requests${qs2({ source_branch: branch, state: "all", order_by: "updated_at", sort: "desc", per_page: 100 })}`;
-      p = Promise.all([this.id(), this.get(url)]).then(([id, list]) => {
+      const url = (state) => `${this.project}/merge_requests${qs2({ source_branch: branch, state, order_by: "updated_at", sort: "desc", per_page: 100 })}`;
+      p = (async () => {
+        const id = await this.id();
         if (id === void 0) throw new Error("GitLab project id unknown (GET /projects/:id failed)");
-        const exact = (list ?? []).filter((m) => m.source_branch === branch && m.source_project_id === id);
-        const pick = exact.find((m) => m.state === "opened" || m.state === "locked") ?? exact[0];
-        return pick ? mrInfo(pick) : null;
-      });
+        const exact = (list) => (Array.isArray(list) ? list : []).filter((m) => m.source_branch === branch && m.source_project_id === id);
+        const isOpen = (m) => m.state === "opened" || m.state === "locked";
+        const open = exact(await this.get(url("opened"))).find(isOpen);
+        if (open) return mrInfo(open);
+        const all = exact(await this.get(url("all")));
+        const stillOpen = all.find(isOpen);
+        if (stillOpen) return mrInfo(stillOpen);
+        return lastClosed(all.map(mrInfo));
+      })();
       this.byBranch.set(branch, p);
     }
     return p;
@@ -10143,6 +10351,9 @@ function createVercel(settings, env, fetchFn) {
             prNumber: prId && /^\d+$/.test(prId) ? Number(prId) : void 0,
             gitBranch: d.meta?.githubCommitRef ?? d.meta?.gitlabCommitRef ?? d.meta?.bitbucketCommitRef,
             headOwner: d.meta?.githubCommitOrg,
+            // The repository the Vercel GitHub integration built it from: PR numbers are only
+            // looked up in that repository (a project re-linked from another repo keeps old previews).
+            repo: d.meta?.githubOrg && d.meta?.githubRepo ? { platform: "github", path: `${d.meta.githubOrg}/${d.meta.githubRepo}` } : void 0,
             meta: { state }
           });
         }
@@ -10206,6 +10417,7 @@ async function plan(opts) {
   const repo = opts.config.repo;
   const host = opts.config.host ?? (repo ? { platform: "github", path: `${repo.owner}/${repo.name}`, api: apiFor2("github") } : void 0);
   const github = host ? prSource(host, env, fetchFn) : null;
+  const protectedBranches = opts.config.protectedBranches ?? DEFAULT_PROTECTED_BRANCHES.map(branchGlob);
   const verdicts = [];
   const errors = [...created.errors];
   for (const provider of providers) {
@@ -10216,7 +10428,7 @@ async function plan(opts) {
     try {
       const resources = await provider.list();
       for (const r of resources) {
-        const v = await classify(r, { settings, provider, github, protect: opts.config.protect, now });
+        const v = await classify(r, { settings, provider, github, protect: opts.config.protect, protectedBranches, now });
         if (opts.pr !== void 0 && v.prNumber !== opts.pr) continue;
         verdicts.push(v);
       }
@@ -10236,6 +10448,9 @@ async function plan(opts) {
 }
 async function apply(p, opts) {
   if (!opts.yes) throw new Error("apply needs explicit confirmation (--yes)");
+  if (opts.maxDeletes !== void 0 && !(Number.isSafeInteger(opts.maxDeletes) && opts.maxDeletes >= 0)) {
+    throw new Error(`maxDeletes must be a whole number 0 or more, got ${String(opts.maxDeletes)}`);
+  }
   const byId = new Map(p.providers.map((x) => [x.id, x]));
   const results = [];
   let deleted = 0;
@@ -10446,10 +10661,15 @@ ${HELP2}`);
     }
   }
   const prArg = values.pr ?? values.mr;
-  const pr = prArg !== void 0 ? Number(prArg) : void 0;
-  if (pr !== void 0 && !Number.isInteger(pr)) {
-    return fail(2, "--pr must be a number");
+  if (prArg !== void 0 && !/^[1-9]\d{0,9}$/.test(prArg)) {
+    return fail(2, "--pr must be a PR (MR) number");
   }
+  const pr = prArg !== void 0 ? Number(prArg) : void 0;
+  const maxArg = values["max-deletes"];
+  if (maxArg !== void 0 && !/^\d{1,9}$/.test(maxArg)) {
+    return fail(2, `--max-deletes must be a whole number 0 or more, got "${oneLine2(maxArg)}"`);
+  }
+  const max = maxArg !== void 0 ? Number(maxArg) : void 0;
   try {
     const env = io.env ?? process.env;
     const cwd = io.cwd ?? process.cwd();
@@ -10471,7 +10691,6 @@ ${HELP2}`);
     outcome.toDelete = p.verdicts.filter((v) => v.action === "delete").length;
     let results;
     if (command === "apply") {
-      const max = values["max-deletes"] !== void 0 ? Number(values["max-deletes"]) : void 0;
       results = await apply(p, { yes: true, maxDeletes: max });
       outcome.deleted = results.filter((r) => r.deleted).length;
       outcome.failed = results.filter((r) => !r.deleted).length;
@@ -10494,7 +10713,7 @@ var BRAND3 = {
   /** The command (the npm bin) and the npm package name. */
   bin: "chaffbroom",
   npmName: "chaffbroom",
-  version: "0.4.2",
+  version: "0.5.0",
   repoUrl: "https://github.com/chaffbroom/chaffbroom",
   winnow: {
     displayName: "Chaffbroom Winnow",
@@ -10503,8 +10722,8 @@ var BRAND3 = {
     actionRef: "chaffbroom/winnow@v0",
     sourceActionRef: "chaffbroom/chaffbroom/winnow@v0",
     /** What init writes: the commit of the Action repo's v<pinnedVersion> tag. */
-    pinnedRef: "chaffbroom/winnow@5551b21b485e8d6b2cc584a2f99cf670d237567e",
-    pinnedVersion: "0.4.2",
+    pinnedRef: "chaffbroom/winnow@58b7023f748c41544ba4c979b13e2dedc6de8eac",
+    pinnedVersion: "0.5.0",
     configFile: ".winnow.yml",
     docsUrl: "https://github.com/chaffbroom/chaffbroom/tree/main/winnow#readme"
   },
@@ -10515,8 +10734,8 @@ var BRAND3 = {
     actionRef: "chaffbroom/tollbook@v0",
     sourceActionRef: "chaffbroom/chaffbroom/tollbook@v0",
     /** What init writes: the commit of the Action repo's v<pinnedVersion> tag. */
-    pinnedRef: "chaffbroom/tollbook@31033cd826a818827ab189948e0da937f0334f8a",
-    pinnedVersion: "0.4.2",
+    pinnedRef: "chaffbroom/tollbook@6da0cdcb1968cf400aea507daf7e3e33bddd3be9",
+    pinnedVersion: "0.5.0",
     configFile: ".tollbook.yml",
     docsUrl: "https://github.com/chaffbroom/chaffbroom/tree/main/tollbook#readme"
   }
@@ -10618,15 +10837,25 @@ github:
 # On Bitbucket:         bitbucket: { repo: your-workspace/your-repo }  (defaults to $BITBUCKET_REPO_FULL_NAME)
 
 defaults:
-  ttl: 7d                         # delete previews older than this ("never" to disable) -- but see reap_open
+  ttl: 7d                         # delete PR previews older than this ("never" to disable) -- but see reap_open
   grace_after_close: 1h           # wait this long after a PR closes/merges before reaping
-  reap_unmapped: false            # resources with no PR mapping are listed, not deleted
+  reap_unmapped: false            # resources with no PR (none found) are listed, never deleted, whatever
+                                  # their age; true lets the TTL delete them (and only then)
   reap_open: false                # TTL never deletes a preview whose PR is still open (or whose PR state
                                   # is unknown); true lets it. Merged/closed/missing-PR rules ignore this.
+                                  # Booleans are true or false, unquoted: "false", no and off are errors.
 
-protect:                          # names or git branches that are never touched
+protect:                          # names or git branches that are never touched (exact)
   - main
   - staging
+
+protected_branches:               # long-lived branches, never reaped (\`*\` matches anything); the
+  - main                          # repository's default branch is always protected too. Left out,
+  - master                        # this is the default list.
+  - develop
+  - staging
+  - production
+  - release/*
 
 providers:
   neon:
@@ -10668,88 +10897,29 @@ providers:
 `;
 
 // templates/tollbook-pr.yml
-var tollbook_pr_default = "# Written by `npx chaffbroom init`. Chaffbroom Tollbook posts what GitHub Actions cost on each\n# pull request (reruns and cancelled runs included) as one sticky comment, updated after each\n# workflow below finishes. It uses GITHUB_TOKEN only.\n#\n# For a budget gate that shows as a check on the PR, add the `cost` job to your PR workflow\n# instead: see examples/workflows/tollbook-pr.yml in the Chaffbroom repository.\nname: Chaffbroom Tollbook PR\n\non:\n  workflow_run:\n    workflows: [\"CI\"]           # the workflows that run on your pull requests\n    types: [completed]\n\npermissions:\n  actions: read\n  contents: read\n  pull-requests: write\n\nconcurrency:\n  group: pr-cost-${{ github.event.workflow_run.head_branch }}\n  cancel-in-progress: false     # the newest run reports; nothing is cancelled\n\njobs:\n  cost:\n    # Only runs made for a PR in this repository (fork PRs are not listed on the run).\n    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.pull_requests[0] != null\n    runs-on: ubuntu-slim\n    steps:\n      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0\n      # Pinned to the commit of a release, so a moved tag cannot change what runs. @v0\n      # instead takes every 0.x release as it comes out.\n      - uses: chaffbroom/tollbook@31033cd826a818827ab189948e0da937f0334f8a # v0.4.2\n        with:\n          mode: pr\n";
+var tollbook_pr_default = "# Written by `npx chaffbroom init`. Chaffbroom Tollbook posts what GitHub Actions cost on each\n# pull request (reruns and cancelled runs included) as one sticky comment, updated after each\n# workflow below finishes. It uses GITHUB_TOKEN only.\n#\n# For a budget gate that shows as a check on the PR, add the `cost` job to your PR workflow\n# instead: see examples/workflows/tollbook-pr.yml in the Chaffbroom repository.\nname: Chaffbroom Tollbook PR\n\non:\n  workflow_run:\n    workflows: [\"CI\"]           # the workflows that run on your pull requests\n    types: [completed]\n\npermissions:\n  actions: read\n  contents: read\n  pull-requests: write\n\nconcurrency:\n  group: pr-cost-${{ github.event.workflow_run.head_branch }}\n  cancel-in-progress: false     # the newest run reports; nothing is cancelled\n\njobs:\n  cost:\n    # Only runs made for a PR in this repository (fork PRs are not listed on the run).\n    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.pull_requests[0] != null\n    runs-on: ubuntu-slim\n    steps:\n      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0\n        with:\n          persist-credentials: false\n      # Pinned to the commit of a release, so a moved tag cannot change what runs. @v0\n      # instead takes every 0.x release as it comes out.\n      - uses: chaffbroom/tollbook@6da0cdcb1968cf400aea507daf7e3e33bddd3be9 # v0.5.0\n        with:\n          mode: pr\n";
 
 // templates/tollbook-weekly.yml
-var tollbook_weekly_default = '# Written by `npx chaffbroom init`. Chaffbroom Tollbook\'s weekly summary: the most expensive\n# workflows and the rerun waste of the last 7 days, in the job summary and as an issue.\nname: Chaffbroom Tollbook weekly\n\non:\n  schedule:\n    - cron: "0 7 * * 1"         # Mondays 07:00 UTC\n  workflow_dispatch:\n\npermissions:\n  actions: read\n  contents: read\n  issues: write\n  pull-requests: read           # to name the PRs of merged branches\n\njobs:\n  summary:\n    runs-on: ubuntu-slim\n    steps:\n      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0\n      # Pinned to the commit of a release, so a moved tag cannot change what runs. @v0\n      # instead takes every 0.x release as it comes out.\n      - uses: chaffbroom/tollbook@31033cd826a818827ab189948e0da937f0334f8a # v0.4.2\n        with:\n          mode: weekly\n          days: "7"\n          top: "5"\n          issue: "true"             # also opens an issue; the job summary always has it\n';
+var tollbook_weekly_default = '# Written by `npx chaffbroom init`. Chaffbroom Tollbook\'s weekly summary: the most expensive\n# workflows and the rerun waste of the last 7 days, in the job summary and as an issue.\nname: Chaffbroom Tollbook weekly\n\non:\n  schedule:\n    - cron: "0 7 * * 1"         # Mondays 07:00 UTC\n  workflow_dispatch:\n\npermissions:\n  actions: read\n  contents: read\n  issues: write\n  pull-requests: read           # to name the PRs of merged branches\n\njobs:\n  summary:\n    runs-on: ubuntu-slim\n    steps:\n      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0\n        with:\n          persist-credentials: false\n      # Pinned to the commit of a release, so a moved tag cannot change what runs. @v0\n      # instead takes every 0.x release as it comes out.\n      - uses: chaffbroom/tollbook@6da0cdcb1968cf400aea507daf7e3e33bddd3be9 # v0.5.0\n        with:\n          mode: weekly\n          days: "7"\n          top: "5"\n          issue: "true"             # also opens an issue; the job summary always has it\n';
 
 // templates/winnow.yml
-var winnow_default2 = "# Written by `npx chaffbroom init`. Chaffbroom Winnow deletes preview environments whose pull\n# request is merged, closed or missing, or that are past their TTL (rules in .winnow.yml).\n#\n# It starts in plan mode: each run lists what it would delete in the job summary and deletes\n# nothing. When the plan looks right, set WINNOW_MODE below to apply. A manual run can pick\n# the mode either way (Actions > Chaffbroom Winnow > Run workflow).\nname: Chaffbroom Winnow\n\non:\n  schedule:\n    - cron: \"17 3 * * *\"        # nightly: everything past its TTL or orphaned\n  pull_request:\n    types: [closed]             # as soon as a PR closes or merges: only that PR's previews\n  workflow_dispatch:\n    inputs:\n      mode:\n        description: plan or apply\n        default: plan\n\nenv:\n  WINNOW_MODE: plan             # plan lists, apply deletes\n\npermissions:\n  contents: read\n  pull-requests: read\n\nconcurrency:\n  group: preview-cleanup\n  cancel-in-progress: false\n\njobs:\n  winnow:\n    # Fork PRs get no secrets, so there is nothing to clean up with.\n    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0\n      # Pinned to the commit of a release, so a moved tag cannot change what runs. @v0\n      # instead takes every 0.x release as it comes out.\n      - uses: chaffbroom/winnow@5551b21b485e8d6b2cc584a2f99cf670d237567e # v0.4.2\n        with:\n          mode: ${{ inputs.mode || env.WINNOW_MODE }}\n          yes: ${{ (inputs.mode || env.WINNOW_MODE) == 'apply' }}\n          pr: ${{ github.event.pull_request.number }}\n          max-deletes: \"50\"\n          neon-api-key: ${{ secrets.NEON_API_KEY }}\n          supabase-access-token: ${{ secrets.SUPABASE_ACCESS_TOKEN }}\n          vercel-token: ${{ secrets.VERCEL_TOKEN }}\n          fly-api-token: ${{ secrets.FLY_API_TOKEN }}\n          railway-token: ${{ secrets.RAILWAY_TOKEN }}\n          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}\n";
+var winnow_default2 = "# Written by `npx chaffbroom init`. Chaffbroom Winnow deletes preview environments whose pull\n# request is merged, closed or missing, or that are past their TTL (rules in .winnow.yml).\n#\n# It starts in plan mode: each run lists what it would delete in the job summary and deletes\n# nothing. When the plan looks right, set WINNOW_MODE below to apply. A manual run can pick\n# the mode either way (Actions > Chaffbroom Winnow > Run workflow).\nname: Chaffbroom Winnow\n\non:\n  schedule:\n    - cron: \"17 3 * * *\"        # nightly: everything past its TTL or orphaned\n  pull_request_target:          # the base branch's workflow and .winnow.yml; the PR's code never runs\n    types: [closed]             # as soon as a PR closes or merges: only that PR's previews\n  workflow_dispatch:\n    inputs:\n      mode:\n        description: plan or apply\n        default: plan\n\nenv:\n  WINNOW_MODE: plan             # plan lists, apply deletes\n\npermissions:\n  contents: read\n  pull-requests: read\n\nconcurrency:\n  group: preview-cleanup\n  cancel-in-progress: false\n\njobs:\n  winnow:\n    # On a PR close: only PRs from this repository into the default branch (fork PRs' previews go\n    # in the nightly sweep). The provider tokens are secrets of the environment \"winnow\", which\n    # only the default branch may use, so no other branch's workflow or config can reach them.\n    if: >-\n      github.event_name != 'pull_request_target' ||\n      (github.event.pull_request.head.repo.full_name == github.repository &&\n       github.event.pull_request.base.ref == github.event.repository.default_branch)\n    environment: winnow\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0\n        with:\n          ref: ${{ github.event.repository.default_branch }}   # .winnow.yml as it is on the default branch\n          persist-credentials: false\n      # Pinned to the commit of a release, so a moved tag cannot change what runs. @v0\n      # instead takes every 0.x release as it comes out.\n      - uses: chaffbroom/winnow@58b7023f748c41544ba4c979b13e2dedc6de8eac # v0.5.0\n        with:\n          mode: ${{ inputs.mode || env.WINNOW_MODE }}\n          yes: ${{ (inputs.mode || env.WINNOW_MODE) == 'apply' }}\n          pr: ${{ github.event.pull_request.number }}\n          max-deletes: \"50\"\n          neon-api-key: ${{ secrets.NEON_API_KEY }}\n          supabase-access-token: ${{ secrets.SUPABASE_ACCESS_TOKEN }}\n          vercel-token: ${{ secrets.VERCEL_TOKEN }}\n          fly-api-token: ${{ secrets.FLY_API_TOKEN }}\n          railway-token: ${{ secrets.RAILWAY_TOKEN }}\n          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}\n";
 
 // src/platforms.ts
 import { createHash } from "node:crypto";
 
 // ../bitbucket/bitbucket-pipelines.yml
-var bitbucket_pipelines_default2 = `# Chaffbroom for Bitbucket Pipelines: the steps to merge into your bitbucket-pipelines.yml.
-# Bitbucket has no remote include, so \`npx chaffbroom init --platform bitbucket\` writes this file
-# when the repository has no bitbucket-pipelines.yml yet, and otherwise prints the parts to merge.
-#
-# Repository variables (Repository settings > Pipelines > Repository variables, all Secured):
-#   BITBUCKET_TOKEN   a repository access token with Pull requests: Write, Pipelines: Read
-#                     (Issues: Write for the weekly issue), or an Atlassian API token together with
-#                     BITBUCKET_EMAIL (not secret), the account's email
-#   NEON_API_KEY, VERCEL_TOKEN, ...   the preview providers' tokens, for Winnow
-# Schedules (Repository settings > Pipelines > Schedules): the custom pipelines
-# chaffbroom-tollbook-weekly (weekly) and chaffbroom-winnow (daily).
-# CHAFFBROOM, a repository variable, replaces the command below (default: the npm package at the
-# version this file was written for).
-
-definitions:
-  steps:
-    # Chaffbroom Tollbook: what this PR's pipelines cost in build minutes, as one PR comment.
-    # Put it last in the pull-requests pipeline. Bitbucket stops a pipeline at its first failed
-    # step, so the comment is updated when the steps before it pass; a failed run is counted
-    # the next time. With TOLLBOOK_BUDGET (USD) set, the step fails when the PR costs more.
-    - step: &chaffbroom-tollbook
-        name: Chaffbroom Tollbook
-        image: node:22-alpine
-        clone:
-          depth: 1
-        script:
-          - set -- pr --comment --out tollbook.md
-          - if [ -n "$TOLLBOOK_BUDGET" ]; then set -- "$@" --budget "$TOLLBOOK_BUDGET"; fi
-          - \${CHAFFBROOM:-npx --yes chaffbroom@0.4.2} tollbook "$@"
-        artifacts:
-          - tollbook.md
-    # The weekly summary: in the log and as the artifact tollbook-weekly.md (an issue too when
-    # the repository's issue tracker is on).
-    - step: &chaffbroom-tollbook-weekly
-        name: Chaffbroom Tollbook weekly
-        image: node:22-alpine
-        clone:
-          depth: 1
-        script:
-          - \${CHAFFBROOM:-npx --yes chaffbroom@0.4.2} tollbook weekly --days 7 --top 5 --issue --out tollbook-weekly.md
-        artifacts:
-          - tollbook-weekly.md
-    # Chaffbroom Winnow: plan lists what it would delete and deletes nothing. Set the repository
-    # variable WINNOW_MODE to apply when the plan looks right.
-    - step: &chaffbroom-winnow
-        name: Chaffbroom Winnow
-        image: node:22-alpine
-        clone:
-          depth: 1
-        script:
-          - if [ "$WINNOW_MODE" = "apply" ]; then set -- apply --yes; else set -- plan; fi
-          - \${CHAFFBROOM:-npx --yes chaffbroom@0.4.2} winnow "$@" --max-deletes 50
-
-pipelines:
-  pull-requests:
-    '**':
-      # your PR steps first, then:
-      - step: *chaffbroom-tollbook
-  custom:
-    chaffbroom-tollbook-weekly:
-      - step: *chaffbroom-tollbook-weekly
-    chaffbroom-winnow:
-      - step: *chaffbroom-winnow
-`;
+var bitbucket_pipelines_default2 = '# Chaffbroom for Bitbucket Pipelines: the steps to merge into your bitbucket-pipelines.yml.\n# Bitbucket has no remote include, so `npx chaffbroom init --platform bitbucket` writes this file\n# when the repository has no bitbucket-pipelines.yml yet, and otherwise prints the parts to merge.\n#\n# Repository variable (Repository settings > Pipelines > Repository variables, Secured), which\n# every pipeline of the repository can read, PR pipelines included:\n#   BITBUCKET_TOKEN   a REPOSITORY access token with Pull requests: Write and Pipelines: Read\n#                     (Issues: Write for the weekly issue), and nothing more\n# Deployment variables of the deployment environment chaffbroom-winnow (Repository settings >\n# Deployments; on Premium, restrict it to the main branch), Secured, read only by the Winnow step:\n#   WINNOW_BITBUCKET_TOKEN   a repository access token with Pull requests: Read\n#   NEON_API_KEY, VERCEL_TOKEN, ...   the preview providers\' tokens\n# Schedules (Repository settings > Pipelines > Schedules): the custom pipelines\n# chaffbroom-tollbook-weekly (weekly) and chaffbroom-winnow (daily).\n# CHAFFBROOM, a repository variable, replaces the command below (default: the npm package at the\n# version this file was written for).\n\ndefinitions:\n  steps:\n    # Chaffbroom Tollbook: what this PR\'s pipelines cost in build minutes, as one PR comment.\n    # Put it last in the pull-requests pipeline. Bitbucket stops a pipeline at its first failed\n    # step, so the comment is updated when the steps before it pass; a failed run is counted\n    # the next time. With TOLLBOOK_BUDGET (USD) set, the step fails when the PR costs more.\n    - step: &chaffbroom-tollbook\n        name: Chaffbroom Tollbook\n        image: node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a\n        clone:\n          depth: 1\n        script:\n          - set -- pr --comment --out tollbook.md\n          - if [ -n "$TOLLBOOK_BUDGET" ]; then set -- "$@" --budget "$TOLLBOOK_BUDGET"; fi\n          - ${CHAFFBROOM:-npx --yes chaffbroom@0.5.0} tollbook "$@"\n        artifacts:\n          - tollbook.md\n    # The weekly summary: in the log and as the artifact tollbook-weekly.md (an issue too when\n    # the repository\'s issue tracker is on).\n    - step: &chaffbroom-tollbook-weekly\n        name: Chaffbroom Tollbook weekly\n        image: node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a\n        clone:\n          depth: 1\n        script:\n          - ${CHAFFBROOM:-npx --yes chaffbroom@0.5.0} tollbook weekly --days 7 --top 5 --issue --out tollbook-weekly.md\n        artifacts:\n          - tollbook-weekly.md\n    # Chaffbroom Winnow: plan lists what it would delete and deletes nothing. Set the repository\n    # variable WINNOW_MODE to apply when the plan looks right.\n    # Its tokens are deployment variables of chaffbroom-winnow, so PR pipelines never get them.\n    - step: &chaffbroom-winnow\n        name: Chaffbroom Winnow\n        deployment: chaffbroom-winnow\n        image: node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a\n        clone:\n          depth: 1\n        script:\n          - if [ -n "${WINNOW_BITBUCKET_TOKEN:-}" ]; then export BITBUCKET_TOKEN="$WINNOW_BITBUCKET_TOKEN"; fi\n          - if [ "$WINNOW_MODE" = "apply" ]; then set -- apply --yes; else set -- plan; fi\n          - ${CHAFFBROOM:-npx --yes chaffbroom@0.5.0} winnow "$@" --max-deletes 50\n\npipelines:\n  pull-requests:\n    \'**\':\n      # your PR steps first, then:\n      - step: *chaffbroom-tollbook\n  custom:\n    chaffbroom-tollbook-weekly:\n      - step: *chaffbroom-tollbook-weekly\n    chaffbroom-winnow:\n      - step: *chaffbroom-winnow\n';
 
 // ../gitlab/templates/tollbook.yml
 var tollbook_default = `# Chaffbroom Tollbook for GitLab CI: what the merge request's pipelines cost (GitLab.com compute
 # minutes, retried and cancelled jobs included) as one sticky MR note, and an optional budget
 # gate that fails the pipeline. It runs last (.post), also when earlier jobs failed.
-# Needs a masked CI/CD variable GITLAB_TOKEN (api scope; read_api without the note).
+# Token: CI/CD variable TOLLBOOK_GITLAB_TOKEN (falls back to GITLAB_TOKEN), masked: a PROJECT
+# access token with the Reporter role and the api scope (read_api with comment: false), short
+# expiry. Merge request pipelines run on unprotected refs, so this one variable cannot be
+# protected; keep it to that Reporter token, which can read the project and post notes, nothing
+# more. Never run a fork's MR pipeline in this project: its code would get the variable.
 spec:
   inputs:
     stage:
@@ -10763,10 +10933,10 @@ spec:
       default: true
       description: Create or update the sticky MR note.
     image:
-      default: node:22-alpine
-      description: Any image with Node 20 or newer and npx.
+      default: node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a
+      description: Any image with Node 20 or newer and npx (default node:22-alpine, pinned by digest).
     command:
-      default: "npx --yes chaffbroom@0.4.2"
+      default: "npx --yes chaffbroom@0.5.0"
       description: How to run the Chaffbroom CLI (the npm package, pinned to a version).
 ---
 chaffbroom-tollbook:
@@ -10783,6 +10953,7 @@ chaffbroom-tollbook:
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_OPEN_MERGE_REQUESTS
       when: always
   script:
+    - if [ -n "\${TOLLBOOK_GITLAB_TOKEN:-}" ]; then export GITLAB_TOKEN="$TOLLBOOK_GITLAB_TOKEN"; fi
     - set -- mr --out tollbook.md
     - if [ "$TOLLBOOK_COMMENT" = "true" ]; then set -- "$@" --comment; fi
     - if [ -n "$TOLLBOOK_BUDGET" ]; then set -- "$@" --budget "$TOLLBOOK_BUDGET"; fi
@@ -10794,53 +10965,10 @@ chaffbroom-tollbook:
 `;
 
 // ../gitlab/templates/tollbook-weekly.yml
-var tollbook_weekly_default2 = '# Chaffbroom Tollbook weekly summary for GitLab CI: the most expensive pipelines and the\n# retried-job waste of the last days, in the job log, as an artifact and as an issue.\n# Runs in scheduled pipelines whose schedule description contains "tollbook", and from\n# Build > Pipelines > Run pipeline. Needs a masked CI/CD variable GITLAB_TOKEN (api scope;\n# read_api without the issue).\nspec:\n  inputs:\n    stage:\n      default: test\n      description: The stage of the job (one your pipeline has).\n    days:\n      default: "7"\n    top:\n      default: "5"\n    issue:\n      type: boolean\n      default: true\n      description: Also open an issue labelled tollbook.\n    image:\n      default: node:22-alpine\n    command:\n      default: "npx --yes chaffbroom@0.4.2"\n---\nchaffbroom-tollbook-weekly:\n  stage: $[[ inputs.stage ]]\n  image: $[[ inputs.image ]]\n  variables:\n    GIT_DEPTH: "1"\n    TOLLBOOK_ISSUE: "$[[ inputs.issue ]]"\n  rules:\n    - if: $CI_PIPELINE_SOURCE == "schedule" && $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /tollbook/i\n    - if: $CI_PIPELINE_SOURCE == "web"\n      when: manual\n      allow_failure: true\n  script:\n    - set -- weekly --days "$[[ inputs.days ]]" --top "$[[ inputs.top ]]" --out tollbook-weekly.md\n    - if [ "$TOLLBOOK_ISSUE" = "true" ]; then set -- "$@" --issue; fi\n    - $[[ inputs.command ]] tollbook "$@"\n  artifacts:\n    when: always\n    expire_in: 90 days\n    paths: [tollbook-weekly.md]\n';
+var tollbook_weekly_default2 = '# Chaffbroom Tollbook weekly summary for GitLab CI: the most expensive pipelines and the\n# retried-job waste of the last days, in the job log, as an artifact and as an issue.\n# Runs in scheduled pipelines whose schedule description contains "tollbook", and from\n# Build > Pipelines > Run pipeline, on protected refs only (the default branch). Token: CI/CD\n# variable TOLLBOOK_GITLAB_TOKEN (falls back to GITLAB_TOKEN): a project access token, Reporter,\n# api scope (read_api without the issue).\nspec:\n  inputs:\n    stage:\n      default: test\n      description: The stage of the job (one your pipeline has).\n    days:\n      default: "7"\n    top:\n      default: "5"\n    issue:\n      type: boolean\n      default: true\n      description: Also open an issue labelled tollbook.\n    image:\n      default: node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a\n    command:\n      default: "npx --yes chaffbroom@0.5.0"\n---\nchaffbroom-tollbook-weekly:\n  stage: $[[ inputs.stage ]]\n  image: $[[ inputs.image ]]\n  variables:\n    GIT_DEPTH: "1"\n    TOLLBOOK_ISSUE: "$[[ inputs.issue ]]"\n  rules:\n    - if: $CI_COMMIT_REF_PROTECTED != "true"\n      when: never\n    - if: $CI_PIPELINE_SOURCE == "schedule" && $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /tollbook/i\n    - if: $CI_PIPELINE_SOURCE == "web"\n      when: manual\n      allow_failure: true\n  script:\n    - if [ -n "${TOLLBOOK_GITLAB_TOKEN:-}" ]; then export GITLAB_TOKEN="$TOLLBOOK_GITLAB_TOKEN"; fi\n    - set -- weekly --days "$[[ inputs.days ]]" --top "$[[ inputs.top ]]" --out tollbook-weekly.md\n    - if [ "$TOLLBOOK_ISSUE" = "true" ]; then set -- "$@" --issue; fi\n    - $[[ inputs.command ]] tollbook "$@"\n  artifacts:\n    when: always\n    expire_in: 90 days\n    paths: [tollbook-weekly.md]\n';
 
 // ../gitlab/templates/winnow.yml
-var winnow_default3 = `# Chaffbroom Winnow for GitLab CI: deletes preview environments whose merge request is merged,
-# closed or missing, or that are past their TTL (rules in .winnow.yml). Plan mode lists and
-# deletes nothing; set mode: apply when the plan looks right.
-# Runs in scheduled pipelines whose schedule description contains "winnow", from Build >
-# Pipelines > Run pipeline, and (on_default_branch: true) after each merge into the default
-# branch. Needs a masked CI/CD variable GITLAB_TOKEN (read_api; api for gitlab_environments)
-# and each preview provider's token (NEON_API_KEY, VERCEL_TOKEN, ...).
-spec:
-  inputs:
-    stage:
-      default: test
-      description: The stage of the job (one your pipeline has).
-    mode:
-      default: plan
-      options: [plan, apply]
-    max_deletes:
-      default: "50"
-    on_default_branch:
-      type: boolean
-      default: false
-      description: Also sweep after each push to the default branch (a merged MR).
-    image:
-      default: node:22-alpine
-    command:
-      default: "npx --yes chaffbroom@0.4.2"
----
-chaffbroom-winnow:
-  stage: $[[ inputs.stage ]]
-  image: $[[ inputs.image ]]
-  resource_group: chaffbroom-winnow
-  variables:
-    GIT_DEPTH: "1"
-    WINNOW_MODE: $[[ inputs.mode ]]
-    WINNOW_ON_DEFAULT_BRANCH: "$[[ inputs.on_default_branch ]]"
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "schedule" && $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /winnow/i
-    - if: $CI_PIPELINE_SOURCE == "web"
-      when: manual
-      allow_failure: true
-    - if: $WINNOW_ON_DEFAULT_BRANCH == "true" && $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-  script:
-    - if [ "$WINNOW_MODE" = "apply" ]; then set -- apply --yes; else set -- plan; fi
-    - $[[ inputs.command ]] winnow "$@" --max-deletes "$[[ inputs.max_deletes ]]"
-`;
+var winnow_default3 = '# Chaffbroom Winnow for GitLab CI: deletes preview environments whose merge request is merged,\n# closed or missing, or that are past their TTL (rules in .winnow.yml). Plan mode lists and\n# deletes nothing; set mode: apply when the plan looks right.\n# Runs only on protected refs (the default branch): in scheduled pipelines whose description\n# contains "winnow", from Build > Pipelines > Run pipeline, and (on_default_branch: true) after\n# each merge into the default branch. Never in merge request pipelines.\n# Tokens, each a PROTECTED and masked CI/CD variable, so no MR or branch pipeline sees them:\n# WINNOW_GITLAB_TOKEN (falls back to GITLAB_TOKEN): a project access token, Reporter and\n# read_api (Developer and api only for gitlab_environments, which stops environments), and each\n# preview provider\'s token (NEON_API_KEY, VERCEL_TOKEN, ...).\nspec:\n  inputs:\n    stage:\n      default: test\n      description: The stage of the job (one your pipeline has).\n    mode:\n      default: plan\n      options: [plan, apply]\n    max_deletes:\n      default: "50"\n    on_default_branch:\n      type: boolean\n      default: false\n      description: Also sweep after each push to the default branch (a merged MR).\n    image:\n      default: node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a\n    command:\n      default: "npx --yes chaffbroom@0.5.0"\n---\nchaffbroom-winnow:\n  stage: $[[ inputs.stage ]]\n  image: $[[ inputs.image ]]\n  resource_group: chaffbroom-winnow\n  variables:\n    GIT_DEPTH: "1"\n    WINNOW_MODE: $[[ inputs.mode ]]\n    WINNOW_ON_DEFAULT_BRANCH: "$[[ inputs.on_default_branch ]]"\n  rules:\n    # Protected refs only: the protected variables are there, and no MR or feature branch runs it.\n    - if: $CI_COMMIT_REF_PROTECTED != "true" || $CI_PIPELINE_SOURCE == "merge_request_event"\n      when: never\n    - if: $CI_PIPELINE_SOURCE == "schedule" && $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /winnow/i\n    - if: $CI_PIPELINE_SOURCE == "web"\n      when: manual\n      allow_failure: true\n    - if: $WINNOW_ON_DEFAULT_BRANCH == "true" && $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH\n  script:\n    - if [ -n "${WINNOW_GITLAB_TOKEN:-}" ]; then export GITLAB_TOKEN="$WINNOW_GITLAB_TOKEN"; fi\n    - if [ "$WINNOW_MODE" = "apply" ]; then set -- apply --yes; else set -- plan; fi\n    - $[[ inputs.command ]] winnow "$@" --max-deletes "$[[ inputs.max_deletes ]]"\n';
 
 // src/platforms.ts
 var GITLAB_FILE = `.gitlab/${BRAND3.npmName}.yml`;
@@ -10887,11 +11015,27 @@ function gitlabNext(o) {
     lines.push(`  ${n++}. Add to .gitlab-ci.yml (it was not changed):`, "       include:", `         - local: ${GITLAB_FILE}`);
   }
   lines.push(
-    `  ${n++}. Add a masked CI/CD variable GITLAB_TOKEN: a project, group or personal access token with the api scope`,
-    `     (read_api is enough without the MR note and the issue). Settings > CI/CD > Variables, or (glab asks for the value):`,
-    `       glab variable set GITLAB_TOKEN --masked${r}`
+    `  ${n++}. CI/CD variables (Settings > CI/CD > Variables, or glab, which asks for each value). Use PROJECT access`,
+    "     tokens (role Reporter), never a personal one, and never one api token for every job:"
   );
-  for (const s of o.secrets.filter((x) => x !== "GITLAB_TOKEN")) lines.push(`       glab variable set ${s} --masked${r}`);
+  if (o.tollbook) {
+    lines.push(
+      "     TOLLBOOK_GITLAB_TOKEN: project access token, Reporter, scope api (read_api with comment: false), masked.",
+      "       MR pipelines run on unprotected refs, so it cannot be protected: keep it to that Reporter token.",
+      `       glab variable set TOLLBOOK_GITLAB_TOKEN --masked${r}`
+    );
+  }
+  if (o.winnow) {
+    const envs = o.secrets.includes("GITLAB_TOKEN");
+    lines.push(
+      `     WINNOW_GITLAB_TOKEN: project access token, ${envs ? "Developer, scope api (gitlab_environments stops environments)" : "Reporter, scope read_api"}, protected and masked.`,
+      "     and each preview provider's token, protected and masked (Winnow runs only on protected refs, so no MR",
+      "     or branch pipeline sees them):",
+      `       glab variable set WINNOW_GITLAB_TOKEN --masked --protected${r}`
+    );
+    for (const s of o.secrets.filter((x) => x !== "GITLAB_TOKEN")) lines.push(`       glab variable set ${s} --masked --protected${r}`);
+  }
+  lines.push("     Never run a fork's MR pipeline in this project: its code would get the unprotected variables.");
   if (o.tollbook || o.winnow) {
     lines.push(`  ${n++}. Schedules (Build > Pipeline schedules); the jobs run in a schedule whose description names them:`);
     if (o.tollbook) lines.push(`       glab schedule create --cron "0 7 * * 1" --description "${BRAND3.tollbook.displayName} weekly" --ref main${r}`);
@@ -10914,17 +11058,24 @@ function bitbucketNext(o) {
     );
   }
   lines.push(
-    `  ${n++}. Repository settings > Pipelines > Repository variables, each Secured:`,
-    "       BITBUCKET_TOKEN   a repository access token (Pull requests: Write, Pipelines: Read; Issues: Write for the",
-    "                         weekly issue), or an Atlassian API token with BITBUCKET_EMAIL (the account email, not secured)"
+    `  ${n++}. Repository settings > Pipelines > Repository variables, Secured (every pipeline reads these, PR ones too):`,
+    "       BITBUCKET_TOKEN   a REPOSITORY access token: Pull requests: Write, Pipelines: Read (Issues: Write for the",
+    "                         weekly issue). Not an Atlassian API token: that one acts as your account everywhere."
   );
-  for (const s of o.secrets.filter((x) => x !== "BITBUCKET_TOKEN")) lines.push(`       ${s}`);
+  if (o.winnow) {
+    lines.push(
+      `  ${n++}. Repository settings > Deployments: an environment ${BB_WINNOW} (on Premium, restricted to the main`,
+      "     branch). Its deployment variables, Secured, reach only the Winnow step:",
+      "       WINNOW_BITBUCKET_TOKEN   a repository access token: Pull requests: Read"
+    );
+    for (const s of o.secrets.filter((x) => x !== "BITBUCKET_TOKEN")) lines.push(`       ${s}`);
+  }
   if (o.tollbook || o.winnow) {
     lines.push(`  ${n++}. Repository settings > Pipelines > Schedules:`);
     if (o.tollbook) lines.push(`       custom: ${BB_WEEKLY}, weekly`);
     if (o.winnow) lines.push(`       custom: ${BB_WINNOW}, daily`);
   }
-  if (o.winnow) lines.push("     Winnow runs in plan mode (it lists, it deletes nothing) until the repository variable WINNOW_MODE is apply.");
+  if (o.winnow) lines.push("     Winnow runs in plan mode (it lists, it deletes nothing) until the deployment variable WINNOW_MODE is apply.");
   lines.push(
     `  ${n++}. Commit and push. Bitbucket stops a pipeline at its first failed step, so the PR comment is updated when`,
     "     the steps before it pass. Bitbucket keeps issues off by default: the weekly summary is in the step log and",
@@ -10951,7 +11102,8 @@ var INIT_HELP = `${BRAND3.bin} init: write the CI setup for ${BRAND3.winnow.disp
 Usage: ${BRAND3.bin} init [--yes | --dry-run] [--platform github|gitlab|bitbucket] [options]
 
 It shows the files it would write and writes nothing until you add --yes. It never asks for
-or writes a secret: it prints the \`gh secret set\` lines for the provider tokens.
+or writes a secret: it prints the \`gh secret set --env winnow\` lines (GitHub) or the CI/CD
+variables to add (GitLab, Bitbucket) for the tokens.
 
   -y, --yes              Write the files
       --dry-run          Show the files and write nothing (wins over --yes)
@@ -11212,8 +11364,15 @@ async function init(argv, io = {}) {
     const secrets = [...new Set(providers.map((p) => PROVIDER_SECRETS[p].secret))];
     out(`  ${step++}. Fill in the ids in ${BRAND3.winnow.configFile}, then try it with the tokens in your environment:`);
     out(`       npx ${BRAND3.npmName} winnow plan`);
-    out(`  ${step++}. Add the provider tokens as repository secrets (gh asks for each value; keep them out of files and chat):`);
-    for (const s of secrets) out(`       gh secret set ${s}${repo ? ` --repo ${repo}` : ""}`);
+    const r = repo ? ` --repo ${repo}` : "";
+    const api = `repos/${repo ?? "{owner}/{repo}"}/environments/winnow`;
+    out(`  ${step++}. Create the environment "winnow", usable only from the default branch, so no other branch's`);
+    out(`     workflow or .winnow.yml can reach the provider tokens (Settings > Environments, or):`);
+    out(`       gh api -X PUT ${api} -F "deployment_branch_policy[protected_branches]=false" -F "deployment_branch_policy[custom_branch_policies]=true"`);
+    out(`       gh api -X POST ${api}/deployment-branch-policies -f type=branch -f name="$(gh repo view${repo ? ` ${repo}` : ""} --json defaultBranchRef -q .defaultBranchRef.name)"`);
+    out(`  ${step++}. Add the provider tokens as secrets of that environment, each with the least access its provider`);
+    out(`     allows (${BRAND3.winnow.docsUrl.replace(/#.*$/, "")}#provider-tokens). gh asks for each value; keep them out of files and chat:`);
+    for (const s of secrets) out(`       gh secret set ${s} --env winnow${r}`);
     out(`     Winnow runs in plan mode (it lists, it deletes nothing) until you set WINNOW_MODE: apply in ${join2(WORKFLOWS, "winnow.yml")}.`);
   }
   if (doTollbook) out(`  ${step++}. Tollbook needs no secret: it uses the workflow's GITHUB_TOKEN.`);
@@ -11321,14 +11480,17 @@ function readText(path) {
 var HELP3 = `${BRAND3.suite} ${BRAND3.version}: ${BRAND3.winnow.displayName} and ${BRAND3.tollbook.displayName} from one command.
 
 Usage:
-  ${BRAND3.bin} init [--yes] [--dry-run] [--provider ID] ...   write the GitHub workflows (shows them first)
+  ${BRAND3.bin} init [--yes] [--dry-run] [--platform P] ...   write the CI setup: GitHub workflows, GitLab CI
+                                                             includes or Bitbucket Pipelines steps (shows them first)
   ${BRAND3.bin} winnow plan|apply [flags]                      orphaned preview environments
-  ${BRAND3.bin} tollbook pr|weekly|billing|prices [flags]      GitHub Actions cost per pull request
+  ${BRAND3.bin} tollbook pr|weekly|billing|prices [flags]      CI cost per pull (merge) request: GitHub Actions,
+                                                             GitLab CI, Bitbucket Pipelines
   ${BRAND3.bin} <command> --help                               the flags of each command
 
   -h, --help | -v, --version
 
-It calls only GitHub and your preview providers, with your own tokens from the environment.
+It calls only your repository's host (GitHub, GitLab or Bitbucket) and your preview providers,
+with your own tokens from the environment. Nothing calls a server of ours.
 Docs: ${BRAND3.repoUrl}`;
 function nodeTooOld(version = process.versions.node) {
   return Number(version.split(".")[0]) < 20;

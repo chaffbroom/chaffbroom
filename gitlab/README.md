@@ -24,11 +24,13 @@ includes, and `.gitlab-ci.yml` only when the project has none (otherwise it prin
 ```yaml
 include:
   - remote: https://raw.githubusercontent.com/chaffbroom/chaffbroom/v0.x.y/gitlab/templates/tollbook.yml
-    integrity: sha256-...        # init writes it; GitLab 17.9 or newer
+    integrity: sha256-...        # init writes each one; GitLab 17.9 or newer
     inputs:
       budget: "5"                # optional, USD
   - remote: https://raw.githubusercontent.com/chaffbroom/chaffbroom/v0.x.y/gitlab/templates/tollbook-weekly.yml
+    integrity: sha256-...
   - remote: https://raw.githubusercontent.com/chaffbroom/chaffbroom/v0.x.y/gitlab/templates/winnow.yml
+    integrity: sha256-...
     inputs:
       mode: plan
 ```
@@ -40,20 +42,41 @@ Once the components are in the GitLab CI/CD Catalog the same files are also
 
 Then:
 
-1. **CI/CD variable `GITLAB_TOKEN`** (Settings > CI/CD > Variables, masked): a personal, group or
-   project access token with the `api` scope (`read_api` is enough without the MR note and the
-   issue). `CI_JOB_TOKEN` cannot read other pipelines' jobs or write notes. Project and group
-   access tokens need a paid tier on gitlab.com; on Free, use a personal access token (of a
-   bot account if you have one: notes are posted as its user). Name a project or group access
-   token `Chaffbroom`: its notes and issues then show Chaffbroom as the author. Winnow also needs each preview
-   provider's token (`NEON_API_KEY`, `VERCEL_TOKEN`, ...), masked.
+1. **CI/CD variables** (Settings > CI/CD > Variables). Two GitLab tokens, never one `api` token
+   for everything, and never a personal access token: a personal token acts as its user on every
+   project and group that user can reach.
+   - `TOLLBOOK_GITLAB_TOKEN`, **masked** (and hidden): a **project** access token named
+     `Chaffbroom`, role **Reporter**, scope `api`, short expiry. Posting the MR note needs `api`;
+     Reporter is the least role that reads the pipelines' jobs; it cannot push or change
+     settings. With `comment: false` (no note), scope `read_api` is enough. Merge request
+     pipelines run on unprotected refs, so this one cannot be protected: anyone who can run a
+     pipeline in the project can use it, as that Reporter token. Its notes show Chaffbroom as
+     the author.
+   - `WINNOW_GITLAB_TOKEN`, **protected** and masked: a project access token, role Reporter,
+     scope `read_api` (with the `gitlab_environments` provider, which stops environments: role
+     Developer and scope `api`). The Winnow job runs only on protected refs (schedules, Run
+     pipeline and pushes on the default branch), so no MR or feature-branch pipeline sees it.
+   - Each preview provider's token (`NEON_API_KEY`, `VERCEL_TOKEN`, ...), **protected** and
+     masked, each with the least access its provider allows
+     ([Winnow: provider tokens](../winnow/README.md#provider-tokens)). Masking only hides a value
+     in the job log; protecting it keeps it away from pipelines of unprotected branches.
+
+   Project access tokens need a paid tier on gitlab.com (Premium) or a self-managed GitLab. On
+   Free, use a separate bot account with Reporter on this project only, and its personal token;
+   never a maintainer's own token. (`GITLAB_TOKEN` still works for both jobs, as before 0.5.0.)
+
+   **Forks.** A fork's merge request pipeline runs in the fork by default, with none of these
+   variables. If a maintainer runs it in this project (Run pipeline on the MR, to see the cost
+   note), the fork's code runs with this project's unprotected variables, `TOLLBOOK_GITLAB_TOKEN`
+   included. Do not do that for a fork you have not read; the protected Winnow and provider tokens
+   never reach it.
 2. **Schedules** (Build > Pipeline schedules): one whose description contains `tollbook`
    (weekly, e.g. `0 7 * * 1`) and one whose description contains `winnow` (daily). The jobs
    key on `CI_PIPELINE_SCHEDULE_DESCRIPTION`, so no pipeline variable is needed. The rest of your
    pipeline runs in a schedule too unless its rules leave schedules out.
 3. Commit, push. The next MR pipeline gets the note.
 
-Inputs (each template): `stage`, `image` (default `node:22-alpine`: any image with Node 20+), and
+Inputs (each template): `stage`, `image` (default `node:22-alpine` pinned by its digest: any image with Node 20+), and
 `command` (default `npx --yes chaffbroom@<version>`; point it at a copy of the bundle to run
 without npm). `tollbook`: `budget`, `comment`. `tollbook-weekly`: `days`, `top`, `issue`.
 `winnow`: `mode` (`plan`/`apply`), `max_deletes`, `on_default_branch`.

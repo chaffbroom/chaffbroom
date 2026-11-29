@@ -39,7 +39,7 @@ describe('plan across all providers', () => {
       'cloudflare_pages:site@orphan-branch:bbbbbbbb': ['keep', 'no-pr-mapping'],
       'cloudflare_workers:api#3 (pr-101)': ['keep', '-'],
       'cloudflare_workers:api#2 (pr-102)': ['report-only', 'pr-merged+ttl-expired'],
-      'cloudflare_workers:api#1': ['report-only', 'no-pr-mapping+ttl-expired'],
+      'cloudflare_workers:api#1': ['keep', 'no-pr-mapping+ttl-expired'], // unmapped: a TTL alone never deletes it (reap_unmapped)
     });
     // plan never deletes
     expect(m.deletes()).toEqual([]);
@@ -153,7 +153,7 @@ describe('CLI', () => {
     expect(o.code).toBe(0);
     expect(o).toMatchObject({ orphans: 9, toDelete: 5, deleted: 0 });
     const text = s.out.join('\n');
-    expect(text).toContain('19 preview resources · 9 orphans · 5 to delete · 2 report-only');
+    expect(text).toContain('19 preview resources · 9 orphans · 5 to delete · 1 report-only');
     expect(text).toMatch(/neon\s+preview\/pr-102-fix-login\s+#102 merged\s+7d\s+pr-merged, ttl-expired\s+delete/);
     expect(text).not.toContain('feature-a'); // kept resources hidden by default
     expect(m.deletes()).toEqual([]);

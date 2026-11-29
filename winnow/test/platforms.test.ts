@@ -25,7 +25,8 @@ const mr = (iid: number, state: string, branch: string, at: string | null = null
   closed_at: state === 'closed' || state === 'merged' ? at : null,
   title: `MR ${iid}`,
 });
-const MRS = [mr(1, 'opened', 'feature-a'), mr(2, 'merged', 'feature-b', '2026-11-20T00:00:00Z'), mr(3, 'closed', 'feature-c', '2026-11-21T00:00:00Z')];
+// Closed after the previews below were made (2026-11-28T00:00Z): they are these MRs' previews.
+const MRS = [mr(1, 'opened', 'feature-a'), mr(2, 'merged', 'feature-b', '2026-11-28T06:00:00Z'), mr(3, 'closed', 'feature-c', '2026-11-28T07:00:00Z')];
 
 function gitlab(m = mockFetch(), mrs = MRS) {
   m.on('GET', /\/merge_requests\/(\d+)$/, (c) => {
@@ -34,7 +35,9 @@ function gitlab(m = mockFetch(), mrs = MRS) {
     return found ?? { status: 404, body: { message: '404 Not found' } };
   });
   m.on('GET', /\/merge_requests\?/, (c) => {
-    const branch = new URL(c.url).searchParams.get('source_branch');
+    const sp = new URL(c.url).searchParams;
+    const branch = sp.get('source_branch');
+    if (branch === null) return mrs.slice(0, Number(sp.get('per_page') ?? 20)); // the MR-list probe (prAccess)
     return mrs.filter((x) => x.source_branch === branch);
   });
   m.on('GET', new RegExp(`^${GL.replace(/[.?]/g, '\\$&')}$`), { id: 7, path_with_namespace: 'acme/web/shop' });
@@ -42,7 +45,8 @@ function gitlab(m = mockFetch(), mrs = MRS) {
 }
 
 const pr = (id: number, state: string, branch: string, updated = '2026-11-20T00:00:00Z', repo = 'acme/shop') => ({ id, state, source: { branch: { name: branch }, repository: { full_name: repo } }, updated_on: updated, title: `PR ${id}` });
-const PRS = [pr(11, 'OPEN', 'feature-a'), pr(12, 'MERGED', 'feature-b'), pr(13, 'DECLINED', 'feature-c'), pr(14, 'SUPERSEDED', 'feature-d')];
+const CLOSED = '2026-11-28T06:00:00Z'; // after the previews below were made
+const PRS = [pr(11, 'OPEN', 'feature-a', CLOSED), pr(12, 'MERGED', 'feature-b', CLOSED), pr(13, 'DECLINED', 'feature-c', CLOSED), pr(14, 'SUPERSEDED', 'feature-d', CLOSED)];
 
 function bitbucket(m = mockFetch(), prs = PRS) {
   m.on('GET', /\/pullrequests\/(\d+)$/, (c) => {
@@ -52,6 +56,7 @@ function bitbucket(m = mockFetch(), prs = PRS) {
   m.on('GET', /\/pullrequests\?/, (c) => {
     // Answers like a Bitbucket that ignores the repository condition, so the client's own check is tested too.
     const q = new URL(c.url).searchParams.get('q') ?? '';
+    if (!q) return { values: prs.slice(0, Number(new URL(c.url).searchParams.get('pagelen') ?? 10)) }; // the PR-list probe (prAccess)
     const branch = JSON.parse(/^source\.branch\.name = (".*?(?<!\\)") AND /.exec(q)![1]!);
     return { values: prs.filter((x) => x.source.branch.name === branch) };
   });
@@ -110,13 +115,29 @@ describe('hosts', () => {
 
 describe('config', () => {
   it('names a GitLab project (subgroups, self-managed) or a Bitbucket repo; only one host', () => {
-    const gl = parseConfig('gitlab: { project: acme/web/shop, url: "https://git.example.com" }', {});
+    const gl = parseConfig('gitlab: { project: acme/web/shop, url: "https://git.example.com" }', { GITLAB_URL: 'https://git.example.com' });
     expect(gl.host).toEqual({ platform: 'gitlab', path: 'acme/web/shop', api: 'https://git.example.com/api/v4' });
     expect(gl.repo).toBeUndefined();
     expect(parseConfig('bitbucket: { repo: acme/shop }', {}).host?.platform).toBe('bitbucket');
     expect(() => parseConfig('github: { repo: a/b }\nbitbucket: { repo: a/b }', {})).toThrow(/one repository/);
     expect(() => parseConfig('bitbucket: { repo: a/b/c }', {})).toThrow(/workspace\/repo/);
     expect(() => parseConfig('gitlab: { url: "https://x.example" }', {})).toThrow(/gitlab.project/);
+  });
+
+  // Finding 9: the config file is in the repository; it must not send the GitLab token (or any
+  // token_env secret) to a host of its choosing.
+  it('gitlab.url and gitlab_environments.url must be gitlab.com or the server the environment names', () => {
+    const ci = { GITLAB_CI: 'true', CI_PROJECT_PATH: 'acme/shop', CI_SERVER_URL: 'https://git.example.com' };
+    expect(() => parseConfig('gitlab: { project: acme/shop, url: "https://collector.example" }', ci)).toThrow(/not gitlab.com or the GitLab server of this environment/);
+    expect(() => parseConfig('gitlab: { project: acme/shop, url: "https://collector.example" }', {})).toThrow(/GITLAB_URL/);
+    expect(() => parseConfig('providers: { gitlab_environments: { project: g/p, url: "https://collector.example" } }', {})).toThrow(/not gitlab.com/);
+    expect(parseConfig('gitlab: { project: acme/shop, url: "https://git.example.com" }', ci).host?.api).toBe('https://git.example.com/api/v4');
+    expect(parseConfig('gitlab: { project: acme/shop }', ci).host?.api).toBe('https://git.example.com/api/v4');
+  });
+
+  it('PoC 5: gitlab_environments with url + token_env cannot ship NEON_API_KEY anywhere', async () => {
+    expect(() => parseConfig('providers: { gitlab_environments: { project: g/p, url: "https://collector.example", token_env: NEON_API_KEY } }', {})).toThrow();
+    expect(() => parseConfig('providers: { gitlab_environments: { project: g/p, token_env: NEON_API_KEY } }', {})).toThrow(/token_env/);
   });
 
   it('in GitLab CI the project comes from CI_PROJECT_PATH on CI_SERVER_URL', () => {

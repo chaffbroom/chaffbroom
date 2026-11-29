@@ -22,6 +22,32 @@ export const DEFAULT_CONFIG: CicostConfig = {
   maxRuns: 500,
 };
 
+/**
+ * `ignore_workflows`: workflow FILES (`.github/workflows/tollbook-pr.yml`, or just
+ * `tollbook-pr.yml`) or numeric workflow ids, never display names. A workflow's `name:` is set by
+ * whoever edits the file, a PR included, so a name would let a PR rename its expensive workflow
+ * to an ignored one and drop its cost (and pass the budget gate).
+ */
+function ignoreList(v: unknown): string[] {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v)) throw new ConfigError('ignore_workflows must be a list of workflow files (e.g. .github/workflows/tollbook-pr.yml) or workflow ids');
+  return v.map((e) => {
+    const s = String(e).trim();
+    if (/^\d+$/.test(s) || /\.ya?ml$/i.test(s)) return s;
+    throw new ConfigError(
+      `ignore_workflows entry "${s}" is not a workflow file or id: since 0.5.0 workflows are matched by their file (e.g. .github/workflows/tollbook-pr.yml), not by name, which a PR can change`,
+    );
+  });
+}
+
+/** True when `entries` names the run's workflow file (full path or file name) or its numeric id. */
+export function isIgnored(run: { path?: string; workflow_id?: number }, entries: readonly string[]): boolean {
+  if (!entries.length) return false;
+  const path = (run.path ?? '').replace(/@.*$/, '');
+  const file = path.split('/').pop() ?? '';
+  return entries.some((e) => (/^\d+$/.test(e) ? run.workflow_id !== undefined && run.workflow_id !== 0 && run.workflow_id === Number(e) : path !== '' && (e === path || (!e.includes('/') && e === file))));
+}
+
 export function parseConfig(text: string): CicostConfig {
   let raw: any;
   try {
@@ -40,7 +66,7 @@ export function parseConfig(text: string): CicostConfig {
   return {
     budgetUsd: budget,
     runnerMap,
-    ignoreWorkflows: Array.isArray(raw.ignore_workflows) ? raw.ignore_workflows.map(String) : [],
+    ignoreWorkflows: ignoreList(raw.ignore_workflows),
     weekly: { days: Number(raw.weekly?.days ?? 7), top: Number(raw.weekly?.top ?? 5) },
     pricesFile: raw.prices_file,
     maxRuns: Number(raw.max_runs ?? 500),

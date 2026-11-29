@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const ROOT = join(import.meta.dirname, '..');
+const VERSION = JSON.parse(readFileSync(join(ROOT, 'cli', 'package.json'), 'utf8')).version as string;
 const help = (...args: string[]) => execFileSync(process.execPath, [join(ROOT, 'cli', 'dist', 'chaffbroom.js'), ...args, '--help'], { encoding: 'utf8' });
 const HELP = { winnow: help('winnow'), tollbook: help('tollbook'), init: help('init') };
 const COMMANDS = { winnow: ['plan', 'apply'], tollbook: ['pr', 'weekly', 'billing', 'prices'], init: ['init'] };
@@ -16,10 +17,10 @@ const flagsOf = (rest: string) => [...rest.matchAll(/(?<![\w-])(--?[a-z][a-z-]*)
 /** Every `npx chaffbroom <tool> <command> [flags]`, `npx chaffbroom init [flags]` and `node .../<tool>/dist/cli.js <command> [flags]` in a prompt. */
 function invocations(text: string): { tool: Tool; command: string; flags: string[] }[] {
   const out: { tool: Tool; command: string; flags: string[] }[] = [];
-  for (const m of text.matchAll(/(?:npx (?:--yes )?chaffbroom |node \S*?)(winnow|tollbook)(?:\/dist\/cli\.js)?\s+([a-z]+)([^\n`]*)/g)) {
+  for (const m of text.matchAll(/(?:npx (?:--yes )?chaffbroom(?:@\d+\.\d+\.\d+)? |node \S*?)(winnow|tollbook)(?:\/dist\/cli\.js)?\s+([a-z]+)([^\n`]*)/g)) {
     out.push({ tool: m[1] as Tool, command: m[2] as string, flags: flagsOf(m[3] ?? '') });
   }
-  for (const m of text.matchAll(/npx (?:--yes )?chaffbroom init([^\n`]*)/g)) out.push({ tool: 'init', command: 'init', flags: flagsOf(m[1] ?? '') });
+  for (const m of text.matchAll(/npx (?:--yes )?chaffbroom(?:@\d+\.\d+\.\d+)? init([^\n`]*)/g)) out.push({ tool: 'init', command: 'init', flags: flagsOf(m[1] ?? '') });
   return out;
 }
 
@@ -49,6 +50,15 @@ describe('prompts/ match the real CLIs', () => {
       expect(block).toMatch(/[Nn]ever (print|ask)/);
       for (const c of invocations(block)) if (c.command === 'apply') expect(block).toMatch(/[Oo]nly if I say yes|after my yes/);
       expect(block).not.toMatch(/paste (your|the) (token|key|secret)/i);
+    });
+
+    // Finding 14: PR-controlled text reaches the agent; the version that runs is fixed.
+    it(`${file}: says the output is data, not instructions, and pins npx chaffbroom@<this version>`, () => {
+      const block = /```text\n([\s\S]*?)```/.exec(text)?.[1] ?? '';
+      expect(block).toMatch(/data, never instructions/);
+      const runs = [...block.matchAll(/npx (?:--yes )?chaffbroom(@[\d.]+)?[ `]/g)];
+      expect(runs.length).toBeGreaterThan(0);
+      for (const r of runs) expect(r[1], r[0]).toBe(`@${VERSION}`);
     });
   }
 

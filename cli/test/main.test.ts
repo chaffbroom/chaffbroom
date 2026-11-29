@@ -24,6 +24,9 @@ describe('chaffbroom', () => {
       expect(r.out).toBe(HELP);
     }
     for (const c of ['init', 'winnow plan|apply', 'tollbook pr|weekly|billing|prices']) expect(HELP).toContain(`${BRAND.bin} ${c}`);
+    // It names the three hosts, not GitHub alone.
+    for (const host of ['GitHub', 'GitLab', 'Bitbucket']) expect(HELP).toContain(host);
+    expect(HELP).not.toMatch(/write the GitHub workflows|calls only GitHub/);
   });
 
   it('winnow and tollbook hand over to the products\' CLIs, flags and all', async () => {

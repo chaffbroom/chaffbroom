@@ -1,3 +1,4 @@
+import { parseConfig } from '../src/config.js';
 import { describe, expect, it } from 'vitest';
 import { billableMinutes, costJobs, summarize, weekly } from '../src/cost.js';
 import { DEFAULT_PRICES, type PricingContext } from '../src/prices.js';
@@ -69,8 +70,21 @@ describe('summarize (PR #42)', () => {
     expect(s.totalMicros).toBe(15 * 22000);
   });
 
-  it('ignore_workflows drops a workflow', () => {
-    expect(summarize(prInputs, pricing(), ['CI']).runs).toBe(2);
+  it('ignore_workflows drops a workflow by its file or id, never by its name', () => {
+    const withPath = prInputs.map((i) => ({ ...i, run: { ...i.run, path: i.run.name === 'CI' ? '.github/workflows/ci.yml@refs/pull/42/merge' : '.github/workflows/other.yml' } }));
+    expect(summarize(withPath, pricing(), ['.github/workflows/ci.yml']).runs).toBe(2);
+    expect(summarize(withPath, pricing(), ['ci.yml']).runs).toBe(2);
+    expect(summarize(withPath, pricing(), [String(withPath[0]!.run.workflow_id)]).runs).toBe(3);
+  });
+
+  // Finding 8: a PR renames its expensive workflow to the ignored name; its cost must still count.
+  it('a workflow renamed to an ignored name is still counted (names are not matched)', () => {
+    const spoofed = prInputs.map((i) => ({ ...i, run: { ...i.run, name: 'Chaffbroom Tollbook', path: '.github/workflows/ci.yml' } }));
+    const all = summarize(spoofed, pricing()).totalMicros;
+    expect(summarize(spoofed, pricing(), ['.github/workflows/tollbook-pr.yml']).totalMicros).toBe(all);
+    expect(all).toBeGreaterThan(0);
+    expect(() => parseConfig('ignore_workflows: [Chaffbroom Tollbook]')).toThrow(/not a workflow file or id/);
+    expect(parseConfig('ignore_workflows: [.github/workflows/tollbook-pr.yml, 1234]').ignoreWorkflows).toEqual(['.github/workflows/tollbook-pr.yml', '1234']);
   });
 });
 

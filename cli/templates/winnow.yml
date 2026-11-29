@@ -9,7 +9,7 @@ name: Chaffbroom Winnow
 on:
   schedule:
     - cron: "17 3 * * *"        # nightly: everything past its TTL or orphaned
-  pull_request:
+  pull_request_target:          # the base branch's workflow and .winnow.yml; the PR's code never runs
     types: [closed]             # as soon as a PR closes or merges: only that PR's previews
   workflow_dispatch:
     inputs:
@@ -30,14 +30,23 @@ concurrency:
 
 jobs:
   winnow:
-    # Fork PRs get no secrets, so there is nothing to clean up with.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    # On a PR close: only PRs from this repository into the default branch (fork PRs' previews go
+    # in the nightly sweep). The provider tokens are secrets of the environment "winnow", which
+    # only the default branch may use, so no other branch's workflow or config can reach them.
+    if: >-
+      github.event_name != 'pull_request_target' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.base.ref == github.event.repository.default_branch)
+    environment: winnow
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}   # .winnow.yml as it is on the default branch
+          persist-credentials: false
       # Pinned to the commit of a release, so a moved tag cannot change what runs. @v0
       # instead takes every 0.x release as it comes out.
-      - uses: chaffbroom/winnow@5551b21b485e8d6b2cc584a2f99cf670d237567e # v0.4.2
+      - uses: chaffbroom/winnow@58b7023f748c41544ba4c979b13e2dedc6de8eac # v0.5.0
         with:
           mode: ${{ inputs.mode || env.WINNOW_MODE }}
           yes: ${{ (inputs.mode || env.WINNOW_MODE) == 'apply' }}

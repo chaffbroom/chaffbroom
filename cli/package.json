@@ -1,7 +1,7 @@
 {
   "name": "chaffbroom",
-  "version": "0.4.2",
-  "description": "Delete orphaned preview environments (Chaffbroom Winnow) and see what GitHub Actions costs per pull request (Chaffbroom Tollbook). init writes the GitHub workflows.",
+  "version": "0.5.0",
+  "description": "Delete orphaned preview environments (Chaffbroom Winnow) and see what CI costs per pull request on GitHub Actions, GitLab CI and Bitbucket Pipelines (Chaffbroom Tollbook). init writes the CI setup.",
   "license": "FSL-1.1-ALv2",
   "author": "Chaffbroom authors",
   "homepage": "https://chaffbroom.dev",

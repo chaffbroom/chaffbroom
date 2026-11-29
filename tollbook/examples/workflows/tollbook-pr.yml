@@ -1,6 +1,9 @@
 # Example: copy to .github/workflows/ci.yml, or add the `cost` job to your existing PR workflow.
 # The cost job runs last (needs: all other jobs, if: always()) so the run's own jobs are finished
 # and the budget gate shows up as a check on the PR.
+# The gate is advisory against the PR's author: in a pull_request run this workflow file is the
+# PR's own, so the PR can change the budget input or drop the job. Tollbook reads .tollbook.yml
+# from the base branch here (contents: read), not the PR's copy.
 name: CI
 
 on:
@@ -18,6 +21,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
       - run: npm ci && npm test
 
   cost:
@@ -26,10 +31,14 @@ jobs:
     runs-on: ubuntu-slim         # cheapest runner ($0.002/min)
     permissions:
       actions: read
+      contents: read             # .tollbook.yml from the base branch
       pull-requests: write
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: chaffbroom/tollbook@v0   # brand.json; pin to a release commit SHA in your own workflow
+        with:
+          persist-credentials: false
+      # Pinned to the commit of a release (chaffbroom/tollbook@v0 takes every 0.x release instead).
+      - uses: chaffbroom/tollbook@6da0cdcb1968cf400aea507daf7e3e33bddd3be9 # v0.5.0
         with:
           mode: pr
           budget: "5.00"            # omit to report without gating

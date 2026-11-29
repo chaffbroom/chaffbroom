@@ -33,8 +33,12 @@ function github(m = mockFetch(), pulls = PULLS) {
     return pulls.find((p) => p.number === n) ?? { status: 404, body: { message: 'Not Found' } };
   });
   m.on('GET', `${GH}/pulls?`, (c) => {
-    const branch = new URL(c.url).searchParams.get('head')!.split(':')[1];
-    return pulls.filter((p) => p.head.ref === branch);
+    const sp = new URL(c.url).searchParams;
+    const head = sp.get('head');
+    const state = sp.get('state');
+    const list = pulls.filter((p) => !state || state === 'all' || p.state === state);
+    if (!head) return list.slice(0, Number(sp.get('per_page') ?? 30)); // the PR-list probe (prAccess)
+    return list.filter((p) => p.head.ref === head.split(':')[1]);
   });
   return m;
 }
@@ -87,7 +91,7 @@ describe('TTL and open PRs (reap_open)', () => {
     expect(() => parseConfig('providers: { neon: { project_id: x, reap_open: "yes" } }', {})).toThrow(/reap_open must be true or false/);
   });
 
-  it('no GitHub access: a mapped preview past TTL is kept (PR may be open); an unmapped one is still reaped', async () => {
+  it('no GitHub access: a mapped preview past TTL is kept (PR may be open); an unmapped one is kept too (reap_unmapped)', async () => {
     const { p } = fake([
       { id: 'b1', name: 'shop-pr-102', createdAt: old },
       { id: 'b2', name: 'scratch', createdAt: old },
@@ -95,9 +99,10 @@ describe('TTL and open PRs (reap_open)', () => {
     const res = await plan({ config: parseConfig('defaults: { ttl: 7d }\nproviders: { neon: { project_id: p } }', {}), env: ENV, fetch: mockFetch().fetch, now: NOW, providerInstances: [p] });
     expect(res.verdicts.map((v) => [v.resource.id, v.action, v.reasons.join('+')])).toEqual([
       ['b1', 'keep', 'ttl-expired'],
-      ['b2', 'delete', 'no-pr-mapping+ttl-expired'],
+      ['b2', 'keep', 'no-pr-mapping+ttl-expired'],
     ]);
     expect(res.verdicts[0]!.note).toMatch(/PR state unknown/);
+    expect(res.verdicts[1]!.note).toMatch(/never deleted unless reap_unmapped: true/);
   });
 });
 
@@ -262,12 +267,26 @@ describe('fail closed: a lookup miss is not proof a PR is gone', () => {
     expect(deleted).toEqual([]);
   });
 
-  it('explicit number 404 with verified repo access -> pr-missing, deleted', async () => {
-    const m = github(mockFetch(), []);
+  it('explicit number 404 with verified repo AND PR read access -> pr-missing, deleted', async () => {
+    const m = github(mockFetch(), PULLS);
     const { res, deleted } = await run1(m, { prNumber: 999 });
     expect(res.verdicts[0]).toMatchObject({ action: 'delete', reasons: ['pr-missing'], prNumber: 999 });
     expect(deleted).toEqual(['b1']);
     expect(m.calls.filter((c) => REPO_URL.test(c.url)).length).toBe(1);
+  });
+
+  // Finding 7: GET /repos/{o}/{r} = 200 does not prove the token can read PRs.
+  it('number 404 when the PR list is empty or unreadable -> unknown, kept (never pr-missing)', async () => {
+    for (const listing of [[], { status: 403, body: { message: 'Resource not accessible' } }]) {
+      const m = mockFetch()
+        .on('GET', REPO_URL, { full_name: 'example-org/shop', default_branch: 'main' })
+        .on('GET', `${GH}/pulls?`, listing)
+        .on('GET', /\/pulls\/\d+$/, { status: 404, body: { message: 'Not Found' } });
+      const { res, deleted } = await run1(m, { prNumber: 999 });
+      expect(res.verdicts[0]).toMatchObject({ action: 'keep', reasons: [], prNumber: 999 });
+      expect(res.verdicts[0]!.note).toMatch(/not proven to read PRs/);
+      expect(deleted).toEqual([]);
+    }
   });
 
   it('repo access verified once per run, however many previews', async () => {
@@ -340,14 +359,14 @@ describe('fail closed: a lookup miss is not proof a PR is gone', () => {
     const { res, deleted } = await run1(m, { gitBranch: 'patch-1', headOwner: 'someone' });
     expect(res.verdicts[0]).toMatchObject({ action: 'keep', reasons: ['no-pr-mapping'] });
     expect(deleted).toEqual([]);
-    const heads = m.calls.filter((c) => c.url.includes('/pulls?')).map((c) => new URL(c.url).searchParams.get('head'));
-    expect(heads).toEqual(['example-org:patch-1', 'someone:patch-1']);
+    const heads = m.calls.filter((c) => c.url.includes('head=')).map((c) => new URL(c.url).searchParams.get('head'));
+    expect([...new Set(heads)]).toEqual(['example-org:patch-1', 'someone:patch-1']);
   });
 
   it('fork PR: head=<owner>:<branch> is tried only when the provider names the owner', async () => {
     const m = github(mockFetch(), []);
     await run1(m, { gitBranch: 'patch-1' });
-    expect(m.calls.filter((c) => c.url.includes('/pulls?')).map((c) => new URL(c.url).searchParams.get('head'))).toEqual(['example-org:patch-1']);
+    expect([...new Set(m.calls.filter((c) => c.url.includes('head=')).map((c) => new URL(c.url).searchParams.get('head')))]).toEqual(['example-org:patch-1']);
   });
 
   it('fork PR: found through the named owner maps to that PR', async () => {
@@ -364,7 +383,7 @@ describe('fail closed: a lookup miss is not proof a PR is gone', () => {
   it('existing paths unchanged: merged and closed PRs are still deleted', async () => {
     const m = github(mockFetch(), [...PULLS, { number: 106, state: 'closed', merged_at: null, closed_at: '2026-10-20T00:00:00Z', head: { ref: 'x6' } }]);
     const { p, deleted } = fake([
-      { id: 'm', name: 'm', createdAt: new Date(daysAgo(1)), gitBranch: 'pr-102-fix-login' },
+      { id: 'm', name: 'm', createdAt: new Date(daysAgo(3)), gitBranch: 'pr-102-fix-login' }, // made before #102 merged
       { id: 'c', name: 'c', createdAt: new Date(daysAgo(1)), prNumber: 106 },
       { id: 'o', name: 'o', createdAt: new Date(daysAgo(1)), prNumber: 101 },
     ]);

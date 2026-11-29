@@ -1,5 +1,5 @@
 import { classify } from './classify.js';
-import type { WinnowConfig } from './config.js';
+import { branchGlob, DEFAULT_PROTECTED_BRANCHES, type WinnowConfig } from './config.js';
 import { BitbucketPrs } from './bitbucket.js';
 import { GitHubPrs } from './github.js';
 import { GitLabMrs } from './gitlab.js';
@@ -58,6 +58,7 @@ export async function plan(opts: PlanOptions): Promise<Plan> {
   const host: RepoRef | undefined = opts.config.host ?? (repo ? { platform: 'github', path: `${repo.owner}/${repo.name}`, api: apiFor('github') } : undefined);
   const github = host ? prSource(host, env, fetchFn) : null;
 
+  const protectedBranches = opts.config.protectedBranches ?? DEFAULT_PROTECTED_BRANCHES.map(branchGlob);
   const verdicts: Verdict[] = [];
   const errors: ProviderError[] = [...created.errors];
   for (const provider of providers) {
@@ -69,7 +70,7 @@ export async function plan(opts: PlanOptions): Promise<Plan> {
     try {
       const resources = await provider.list();
       for (const r of resources) {
-        const v = await classify(r, { settings, provider, github, protect: opts.config.protect, now });
+        const v = await classify(r, { settings, provider, github, protect: opts.config.protect, protectedBranches, now });
         if (opts.pr !== undefined && v.prNumber !== opts.pr) continue;
         verdicts.push(v);
       }
@@ -97,6 +98,10 @@ export interface ApplyOptions {
 
 export async function apply(p: Plan, opts: ApplyOptions): Promise<ApplyResult[]> {
   if (!opts.yes) throw new Error('apply needs explicit confirmation (--yes)');
+  // NaN or a negative cap would mean "no cap" (deleted >= NaN is never true): refuse it.
+  if (opts.maxDeletes !== undefined && !(Number.isSafeInteger(opts.maxDeletes) && opts.maxDeletes >= 0)) {
+    throw new Error(`maxDeletes must be a whole number 0 or more, got ${String(opts.maxDeletes)}`);
+  }
   const byId = new Map(p.providers.map((x) => [x.id, x]));
   const results: ApplyResult[] = [];
   let deleted = 0;

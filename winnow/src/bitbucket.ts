@@ -1,5 +1,6 @@
 import { HttpError, qs, requestJson, type FetchLike } from './http.js';
 import { authHeaders } from './hosts.js';
+import { lastClosed } from './github.js';
 import type { PrInfo, PrSource } from './types.js';
 
 interface BbPull {
@@ -34,7 +35,8 @@ export class BitbucketPrs implements PrSource {
   readonly platform = 'bitbucket' as const;
   private byNumber = new Map<number, Promise<PrInfo | null>>();
   private byBranch = new Map<string, Promise<PrInfo | null>>();
-  private access: Promise<boolean> | null = null;
+  private repoInfo: Promise<{ mainbranch?: { name?: string } } | null> | null = null;
+  private listAccess: Promise<boolean> | null = null;
   private readonly headers: Record<string, string>;
   private readonly repo: string;
 
@@ -53,12 +55,31 @@ export class BitbucketPrs implements PrSource {
     return requestJson<T>(this.fetchFn, url, { headers: this.headers, redirect: 'error' });
   }
 
-  repoAccess(): Promise<boolean> {
-    this.access ??= this.get<unknown>(this.repo).then(
-      () => true,
+  private info(): Promise<{ mainbranch?: { name?: string } } | null> {
+    this.repoInfo ??= this.get<{ mainbranch?: { name?: string } }>(this.repo).then(
+      (r) => r ?? {},
+      () => null,
+    );
+    return this.repoInfo;
+  }
+
+  async repoAccess(): Promise<boolean> {
+    return (await this.info()) !== null;
+  }
+
+  async defaultBranch(): Promise<string | undefined> {
+    const b = (await this.info())?.mainbranch?.name;
+    return typeof b === 'string' && b ? b : undefined;
+  }
+
+  /** `GET .../pullrequests` (every state, one per page) answered 200 with a PR: the token can read pull requests. */
+  prAccess(): Promise<boolean> {
+    const states = ALL_STATES.map((s) => `&state=${s}`).join('');
+    this.listAccess ??= this.get<{ values?: BbPull[] }>(`${this.repo}/pullrequests${qs({ pagelen: 1 })}${states}`).then(
+      (res) => Array.isArray(res?.values) && res.values.length > 0,
       () => false,
     );
-    return this.access;
+    return this.listAccess;
   }
 
   getPull(id: number): Promise<PrInfo | null> {
@@ -74,7 +95,8 @@ export class BitbucketPrs implements PrSource {
   }
 
   /**
-   * PRs whose source branch is `branch` IN THIS REPOSITORY, open preferred. A fork's PR from a
+   * PRs whose source branch is `branch` IN THIS REPOSITORY: an open one (asked for on its own),
+   * else the merged or declined one that closed last. A fork's PR from a
    * branch of the same name (merged or declined) must never decide this repository's preview: the
    * query asks for this repository as the source, and the answer is checked again; a record
    * without a source branch or repository never counts.
@@ -84,13 +106,17 @@ export class BitbucketPrs implements PrSource {
     if (!p) {
       // BBQL: the branch and the repository go in as JSON strings, so quotes and backslashes stay data.
       const q = `source.branch.name = ${JSON.stringify(branch)} AND source.repository.full_name = ${JSON.stringify(this.path)}`;
-      const states = ALL_STATES.map((s) => `&state=${s}`).join('');
-      const url = `${this.repo}/pullrequests${qs({ q, sort: '-updated_on', pagelen: 20 })}${states}`;
-      p = this.get<{ values?: BbPull[] }>(url).then((res) => {
-        const list = (res?.values ?? []).filter((x) => x.source?.branch?.name === branch && x.source.repository?.full_name?.toLowerCase() === this.path.toLowerCase());
-        const pick = list.find((x) => x.state === 'OPEN') ?? list[0];
-        return pick ? bbInfo(pick) : null;
-      });
+      const url = (states: string[]) => `${this.repo}/pullrequests${qs({ q, sort: '-updated_on', pagelen: 50 })}${states.map((s) => `&state=${s}`).join('')}`;
+      const mine = (res: { values?: BbPull[] } | undefined) =>
+        (Array.isArray(res?.values) ? res.values : []).filter((x) => x.source?.branch?.name === branch && x.source.repository?.full_name?.toLowerCase() === this.path.toLowerCase());
+      p = (async () => {
+        const open = mine(await this.get<{ values?: BbPull[] }>(url(['OPEN']))).find((x) => x.state === 'OPEN');
+        if (open) return bbInfo(open);
+        const all = mine(await this.get<{ values?: BbPull[] }>(url(ALL_STATES)));
+        const stillOpen = all.find((x) => x.state === 'OPEN');
+        if (stillOpen) return bbInfo(stillOpen);
+        return lastClosed(all.map(bbInfo));
+      })();
       this.byBranch.set(branch, p);
     }
     return p;

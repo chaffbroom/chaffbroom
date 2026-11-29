@@ -7,15 +7,25 @@ github:
 # On Bitbucket:         bitbucket: { repo: your-workspace/your-repo }  (defaults to $BITBUCKET_REPO_FULL_NAME)
 
 defaults:
-  ttl: 7d                         # delete previews older than this ("never" to disable) -- but see reap_open
+  ttl: 7d                         # delete PR previews older than this ("never" to disable) -- but see reap_open
   grace_after_close: 1h           # wait this long after a PR closes/merges before reaping
-  reap_unmapped: false            # resources with no PR mapping are listed, not deleted
+  reap_unmapped: false            # resources with no PR (none found) are listed, never deleted, whatever
+                                  # their age; true lets the TTL delete them (and only then)
   reap_open: false                # TTL never deletes a preview whose PR is still open (or whose PR state
                                   # is unknown); true lets it. Merged/closed/missing-PR rules ignore this.
+                                  # Booleans are true or false, unquoted: "false", no and off are errors.
 
-protect:                          # names or git branches that are never touched
+protect:                          # names or git branches that are never touched (exact)
   - main
   - staging
+
+protected_branches:               # long-lived branches, never reaped (`*` matches anything); the
+  - main                          # repository's default branch is always protected too. Left out,
+  - master                        # this is the default list.
+  - develop
+  - staging
+  - production
+  - release/*
 
 providers:
   neon:

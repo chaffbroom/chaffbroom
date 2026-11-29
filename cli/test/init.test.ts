@@ -90,7 +90,7 @@ describe('init', () => {
     const r = await run(dir, '--yes');
     expect(r.code).toBe(0);
     const secretLines = r.out.split('\n').filter((l) => l.includes('gh secret set'));
-    expect(secretLines.map((l) => l.trim())).toEqual(['gh secret set RAILWAY_TOKEN --repo acme/shop', 'gh secret set CLOUDFLARE_API_TOKEN --repo acme/shop']);
+    expect(secretLines.map((l) => l.trim())).toEqual(['gh secret set RAILWAY_TOKEN --env winnow --repo acme/shop', 'gh secret set CLOUDFLARE_API_TOKEN --env winnow --repo acme/shop']);
     const written = ['.winnow.yml', ...listing(dir).map((f) => `.github/workflows/${f}`)].map((f) => readFileSync(join(dir, f), 'utf8')).join('\n');
     for (const text of [r.out, r.err, written]) {
       expect(text).not.toContain('rw-secret-value-123');
@@ -124,7 +124,7 @@ describe('init', () => {
     r = await run(dir, '--yes', '--provider', 'neon,supabase', '--pr-workflow', 'Build', '--pr-workflow', 'Test');
     expect(readFileSync(join(dir, '.github/workflows/winnow.yml'), 'utf8')).toMatch(/NEON_API_KEY[\s\S]*SUPABASE_ACCESS_TOKEN/);
     expect(parse(readFileSync(join(dir, '.github/workflows/tollbook-pr.yml'), 'utf8')).on.workflow_run.workflows).toEqual(['Build', 'Test']);
-    expect(r.out).toContain('gh secret set NEON_API_KEY\n');
+    expect(r.out).toContain('gh secret set NEON_API_KEY --env winnow\n');
   });
 
   it('usage errors exit 2', async () => {
@@ -231,5 +231,32 @@ describe.skipIf(!has('actionlint'))('the workflows init writes pass actionlint a
     writeFileSync(wf, readFileSync(wf, 'utf8').replace('max-deletes: "50"', 'bogus-input: "50"'));
     lint = spawnSync('actionlint', ['-no-color'], { cwd: dir, encoding: 'utf8' });
     expect(lint.stdout).toContain('input "bogus-input" is not defined');
+  });
+});
+
+// Findings 5 and 13: the workflows init writes never hand a provider token to code or config a
+// PR controls, and leave no token in .git/config.
+describe('the written workflows', () => {
+  const tpl = (f: string) => readFileSync(join(ROOT, 'cli', 'templates', f), 'utf8');
+
+  it('Winnow runs the default branch\'s workflow and .winnow.yml, with secrets of the environment "winnow"', () => {
+    const doc = parse(tpl('winnow.yml')) as any;
+    expect(Object.keys(doc.on)).toEqual(['schedule', 'pull_request_target', 'workflow_dispatch']);
+    const job = doc.jobs.winnow;
+    expect(job.environment).toBe('winnow');
+    expect(job.if).toContain("github.event.pull_request.base.ref == github.event.repository.default_branch");
+    expect(job.if).toContain('github.event.pull_request.head.repo.full_name == github.repository');
+    const checkout = job.steps.find((s: any) => String(s.uses).startsWith('actions/checkout@'));
+    expect(checkout.with).toEqual({ ref: '${{ github.event.repository.default_branch }}', 'persist-credentials': false });
+    expect(tpl('winnow.yml')).not.toMatch(/head\.sha|head\.ref|refs\/pull/);
+  });
+
+  it('every checkout sets persist-credentials: false', () => {
+    for (const f of ['winnow.yml', 'tollbook-pr.yml', 'tollbook-weekly.yml']) {
+      const doc = parse(tpl(f)) as any;
+      for (const job of Object.values(doc.jobs) as any[]) {
+        for (const step of job.steps.filter((s: any) => String(s.uses).startsWith('actions/checkout@'))) expect(step.with?.['persist-credentials'], f).toBe(false);
+      }
+    }
   });
 });

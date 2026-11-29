@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { BRAND } from './brand.js';
-import { ConfigError, loadConfig } from './config.js';
+import { ConfigError, DEFAULT_CONFIG, loadConfig, parseConfig } from './config.js';
 import { apiFor, checkPath, gitlabApi, originRepo, PLATFORMS, repoFromEnv, type Platform, type RepoRef } from './hosts.js';
 import { GitHub } from './github.js';
 import type { FetchLike } from './http.js';
@@ -85,6 +85,15 @@ export function resolveRepo(v: { platform?: string; repo?: string; 'gitlab-url'?
   const glUrl = v['gitlab-url'] ?? env.GITLAB_URL ?? (env.GITLAB_CI === 'true' ? env.CI_SERVER_URL : undefined);
   const api = platform === 'gitlab' ? gitlabApi(glUrl) : apiFor(platform);
   return { platform, path: checkPath(platform, path), api };
+}
+
+/**
+ * A `pull_request` (or `pull_request_target`) run in GitHub Actions: the checkout, and so the
+ * local config file, may be the PR's own. Its budget, runner_map and ignore_workflows are then
+ * read from the PR's base branch instead, which the PR cannot change.
+ */
+export function prControlledCheckout(env: NodeJS.ProcessEnv): boolean {
+  return env.GITHUB_ACTIONS === 'true' && /^pull_request/.test(env.GITHUB_EVENT_NAME ?? '');
 }
 
 function prFromEvent(env: NodeJS.ProcessEnv): number | undefined {
@@ -204,10 +213,24 @@ export async function run(argv: string[], io: RunIO = {}): Promise<RunOutcome> {
       if (!prNumber || !Number.isInteger(prNumber)) throw new ConfigError('PR number unknown: pass --pr N');
       const budget = v.budget !== undefined ? Number(v.budget) : undefined;
       if (budget !== undefined && !(budget >= 0)) throw new ConfigError('--budget must be a number of USD');
-      const res = await prCost(gh, prNumber, config, table, budget);
+      let prConfig = config;
+      let prTable = table;
+      if (prControlledCheckout(env)) {
+        const baseRef = (await gh.getPull(prNumber)).base.ref;
+        const file = (v.config ?? BRAND.configFile).replace(/^\.\//, '');
+        const text = await gh.getFile(file, baseRef);
+        prConfig = text === null ? { ...DEFAULT_CONFIG } : parseConfig(text);
+        if (prConfig.pricesFile) {
+          err(`warning: prices_file is read from the checkout, which this PR controls; the bundled prices are used`);
+          prConfig = { ...prConfig, pricesFile: undefined };
+        }
+        if (!v.prices) prTable = loadPriceTable(undefined, platform);
+        err(`note: ${file} read from the base branch ${oneLine(baseRef)}${text === null ? ' (none there: defaults)' : ''}; the PR's own copy is not used`);
+      }
+      const res = await prCost(gh, prNumber, prConfig, prTable, budget);
       if (v.net) await addNet(gh, res.summary, now);
-      const effectiveBudget = budget ?? config.budgetUsd;
-      const md = prComment(res.summary, { pr: prNumber, table, budgetUsd: effectiveBudget, checkedAt: now });
+      const effectiveBudget = budget ?? prConfig.budgetUsd;
+      const md = prComment(res.summary, { pr: prNumber, table: prTable, budgetUsd: effectiveBudget, checkedAt: now });
       const outcome: RunOutcome = {
         code: 0,
         costUsd: res.summary.totalMicros / 1e6,

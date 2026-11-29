@@ -75,11 +75,27 @@ export function gitlabNext(o: { repo?: string; secrets: string[]; winnow: boolea
     lines.push(`  ${n++}. Add to .gitlab-ci.yml (it was not changed):`, '       include:', `         - local: ${GITLAB_FILE}`);
   }
   lines.push(
-    `  ${n++}. Add a masked CI/CD variable GITLAB_TOKEN: a project, group or personal access token with the api scope`,
-    `     (read_api is enough without the MR note and the issue). Settings > CI/CD > Variables, or (glab asks for the value):`,
-    `       glab variable set GITLAB_TOKEN --masked${r}`,
+    `  ${n++}. CI/CD variables (Settings > CI/CD > Variables, or glab, which asks for each value). Use PROJECT access`,
+    '     tokens (role Reporter), never a personal one, and never one api token for every job:',
   );
-  for (const s of o.secrets.filter((x) => x !== 'GITLAB_TOKEN')) lines.push(`       glab variable set ${s} --masked${r}`);
+  if (o.tollbook) {
+    lines.push(
+      '     TOLLBOOK_GITLAB_TOKEN: project access token, Reporter, scope api (read_api with comment: false), masked.',
+      '       MR pipelines run on unprotected refs, so it cannot be protected: keep it to that Reporter token.',
+      `       glab variable set TOLLBOOK_GITLAB_TOKEN --masked${r}`,
+    );
+  }
+  if (o.winnow) {
+    const envs = o.secrets.includes('GITLAB_TOKEN');
+    lines.push(
+      `     WINNOW_GITLAB_TOKEN: project access token, ${envs ? 'Developer, scope api (gitlab_environments stops environments)' : 'Reporter, scope read_api'}, protected and masked.`,
+      '     and each preview provider\'s token, protected and masked (Winnow runs only on protected refs, so no MR',
+      '     or branch pipeline sees them):',
+      `       glab variable set WINNOW_GITLAB_TOKEN --masked --protected${r}`,
+    );
+    for (const s of o.secrets.filter((x) => x !== 'GITLAB_TOKEN')) lines.push(`       glab variable set ${s} --masked --protected${r}`);
+  }
+  lines.push("     Never run a fork's MR pipeline in this project: its code would get the unprotected variables.");
   if (o.tollbook || o.winnow) {
     lines.push(`  ${n++}. Schedules (Build > Pipeline schedules); the jobs run in a schedule whose description names them:`);
     if (o.tollbook) lines.push(`       glab schedule create --cron "0 7 * * 1" --description "${BRAND.tollbook.displayName} weekly" --ref main${r}`);
@@ -104,17 +120,24 @@ export function bitbucketNext(o: { secrets: string[]; winnow: boolean; tollbook:
     );
   }
   lines.push(
-    `  ${n++}. Repository settings > Pipelines > Repository variables, each Secured:`,
-    '       BITBUCKET_TOKEN   a repository access token (Pull requests: Write, Pipelines: Read; Issues: Write for the',
-    '                         weekly issue), or an Atlassian API token with BITBUCKET_EMAIL (the account email, not secured)',
+    `  ${n++}. Repository settings > Pipelines > Repository variables, Secured (every pipeline reads these, PR ones too):`,
+    '       BITBUCKET_TOKEN   a REPOSITORY access token: Pull requests: Write, Pipelines: Read (Issues: Write for the',
+    '                         weekly issue). Not an Atlassian API token: that one acts as your account everywhere.',
   );
-  for (const s of o.secrets.filter((x) => x !== 'BITBUCKET_TOKEN')) lines.push(`       ${s}`);
+  if (o.winnow) {
+    lines.push(
+      `  ${n++}. Repository settings > Deployments: an environment ${BB_WINNOW} (on Premium, restricted to the main`,
+      '     branch). Its deployment variables, Secured, reach only the Winnow step:',
+      '       WINNOW_BITBUCKET_TOKEN   a repository access token: Pull requests: Read',
+    );
+    for (const s of o.secrets.filter((x) => x !== 'BITBUCKET_TOKEN')) lines.push(`       ${s}`);
+  }
   if (o.tollbook || o.winnow) {
     lines.push(`  ${n++}. Repository settings > Pipelines > Schedules:`);
     if (o.tollbook) lines.push(`       custom: ${BB_WEEKLY}, weekly`);
     if (o.winnow) lines.push(`       custom: ${BB_WINNOW}, daily`);
   }
-  if (o.winnow) lines.push('     Winnow runs in plan mode (it lists, it deletes nothing) until the repository variable WINNOW_MODE is apply.');
+  if (o.winnow) lines.push('     Winnow runs in plan mode (it lists, it deletes nothing) until the deployment variable WINNOW_MODE is apply.');
   lines.push(
     `  ${n++}. Commit and push. Bitbucket stops a pipeline at its first failed step, so the PR comment is updated when`,
     '     the steps before it pass. Bitbucket keeps issues off by default: the weekly summary is in the step log and',

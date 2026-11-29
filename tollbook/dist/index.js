@@ -7392,8 +7392,8 @@ var BRAND = {
   sourceActionRef: "chaffbroom/chaffbroom/tollbook@v0",
   /** Default config file name, at the repository root. */
   configFile: ".tollbook.yml",
-  version: "0.4.2",
-  userAgent: "chaffbroom-tollbook/0.4.2 (+https://github.com/chaffbroom/chaffbroom/tree/main/tollbook#readme)",
+  version: "0.5.0",
+  userAgent: "chaffbroom-tollbook/0.5.0 (+https://github.com/chaffbroom/chaffbroom/tree/main/tollbook#readme)",
   /**
    * Hidden HTML comment that starts the sticky PR comment. The comment is ours only when it
    * starts with this AND was written by the identity we post as. Changing it orphans old comments.
@@ -7415,6 +7415,23 @@ var DEFAULT_CONFIG = {
   weekly: { days: 7, top: 5 },
   maxRuns: 500
 };
+function ignoreList(v) {
+  if (v === void 0 || v === null) return [];
+  if (!Array.isArray(v)) throw new ConfigError("ignore_workflows must be a list of workflow files (e.g. .github/workflows/tollbook-pr.yml) or workflow ids");
+  return v.map((e) => {
+    const s = String(e).trim();
+    if (/^\d+$/.test(s) || /\.ya?ml$/i.test(s)) return s;
+    throw new ConfigError(
+      `ignore_workflows entry "${s}" is not a workflow file or id: since 0.5.0 workflows are matched by their file (e.g. .github/workflows/tollbook-pr.yml), not by name, which a PR can change`
+    );
+  });
+}
+function isIgnored(run2, entries) {
+  if (!entries.length) return false;
+  const path = (run2.path ?? "").replace(/@.*$/, "");
+  const file = path.split("/").pop() ?? "";
+  return entries.some((e) => /^\d+$/.test(e) ? run2.workflow_id !== void 0 && run2.workflow_id !== 0 && run2.workflow_id === Number(e) : path !== "" && (e === path || !e.includes("/") && e === file));
+}
 function parseConfig(text) {
   let raw;
   try {
@@ -7433,7 +7450,7 @@ function parseConfig(text) {
   return {
     budgetUsd: budget,
     runnerMap,
-    ignoreWorkflows: Array.isArray(raw.ignore_workflows) ? raw.ignore_workflows.map(String) : [],
+    ignoreWorkflows: ignoreList(raw.ignore_workflows),
     weekly: { days: Number(raw.weekly?.days ?? 7), top: Number(raw.weekly?.top ?? 5) },
     pricesFile: raw.prices_file,
     maxRuns: Number(raw.max_runs ?? 500)
@@ -7610,6 +7627,21 @@ var GitHub = class {
   }
   getRepo() {
     return this.get(this.url(""));
+  }
+  /**
+   * A file of the repository at `ref` (a branch), as text; null when there is none (404).
+   * Used for the config of the PR's base branch, which the PR cannot change.
+   */
+  async getFile(path, ref) {
+    const enc = path.replace(/^\.\//, "").split("/").map(encodeURIComponent).join("/");
+    try {
+      const body = await requestJson(this.fetchFn, this.url(`/contents/${enc}`, { ref }), { headers: { ...this.headers, accept: "application/vnd.github.raw+json" } });
+      if (body === void 0 || body === null) return "";
+      return typeof body === "string" ? body : JSON.stringify(body);
+    } catch (e) {
+      if (e instanceof HttpError && e.status === 404) return null;
+      throw e;
+    }
   }
   getPull(n) {
     return this.get(this.url(`/pulls/${n}`));
@@ -8024,7 +8056,7 @@ function summarize(inputs, pricing, ignoreWorkflows = []) {
   const unknownLabels = /* @__PURE__ */ new Set();
   const unverifiedLabels = /* @__PURE__ */ new Set();
   for (const input of inputs) {
-    if (ignoreWorkflows.includes(workflowName(input.run))) continue;
+    if (isIgnored(input.run, ignoreWorkflows)) continue;
     s.runs++;
     if (input.run.run_attempt > 1) s.rerunRuns++;
     if (input.run.conclusion === "cancelled") s.cancelledRuns++;
@@ -8083,7 +8115,7 @@ function prsForUnlinkedRuns(runs, pulls) {
   return out;
 }
 function weekly(inputs, pricing, since, until, ignoreWorkflows = [], prByRun = /* @__PURE__ */ new Map()) {
-  const kept = inputs.filter((i) => !ignoreWorkflows.includes(workflowName(i.run)));
+  const kept = inputs.filter((i) => !isIgnored(i.run, ignoreWorkflows));
   const totals = summarize(kept, pricing);
   const wfs = /* @__PURE__ */ new Map();
   const prs = /* @__PURE__ */ new Map();
@@ -8842,6 +8874,9 @@ function resolveRepo(v, env, cwd) {
   const api = platform === "gitlab" ? gitlabApi(glUrl) : apiFor(platform);
   return { platform, path: checkPath(platform, path), api };
 }
+function prControlledCheckout(env) {
+  return env.GITHUB_ACTIONS === "true" && /^pull_request/.test(env.GITHUB_EVENT_NAME ?? "");
+}
 function prFromEvent(env) {
   if (!env.GITHUB_EVENT_PATH) return void 0;
   try {
@@ -8955,10 +8990,24 @@ ${HELP}`);
       if (!prNumber || !Number.isInteger(prNumber)) throw new ConfigError("PR number unknown: pass --pr N");
       const budget = v.budget !== void 0 ? Number(v.budget) : void 0;
       if (budget !== void 0 && !(budget >= 0)) throw new ConfigError("--budget must be a number of USD");
-      const res = await prCost(gh, prNumber, config, table, budget);
+      let prConfig = config;
+      let prTable = table;
+      if (prControlledCheckout(env)) {
+        const baseRef = (await gh.getPull(prNumber)).base.ref;
+        const file = (v.config ?? BRAND.configFile).replace(/^\.\//, "");
+        const text = await gh.getFile(file, baseRef);
+        prConfig = text === null ? { ...DEFAULT_CONFIG } : parseConfig(text);
+        if (prConfig.pricesFile) {
+          err(`warning: prices_file is read from the checkout, which this PR controls; the bundled prices are used`);
+          prConfig = { ...prConfig, pricesFile: void 0 };
+        }
+        if (!v.prices) prTable = loadPriceTable(void 0, platform);
+        err(`note: ${file} read from the base branch ${oneLine(baseRef)}${text === null ? " (none there: defaults)" : ""}; the PR's own copy is not used`);
+      }
+      const res = await prCost(gh, prNumber, prConfig, prTable, budget);
       if (v.net) await addNet(gh, res.summary, now);
-      const effectiveBudget = budget ?? config.budgetUsd;
-      const md = prComment(res.summary, { pr: prNumber, table, budgetUsd: effectiveBudget, checkedAt: now });
+      const effectiveBudget = budget ?? prConfig.budgetUsd;
+      const md = prComment(res.summary, { pr: prNumber, table: prTable, budgetUsd: effectiveBudget, checkedAt: now });
       const outcome = {
         code: 0,
         costUsd: res.summary.totalMicros / 1e6,

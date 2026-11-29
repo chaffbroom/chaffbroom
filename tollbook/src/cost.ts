@@ -1,3 +1,4 @@
+import { isIgnored } from './config.js';
 import type { GhCache, GhJob, GhPull, GhRun } from './github.js';
 import { priceRunner, type PricingContext, type RunnerPrice } from './prices.js';
 
@@ -166,7 +167,7 @@ export function summarize(inputs: RunInput[], pricing: PricingContext, ignoreWor
   const unverifiedLabels = new Set<string>();
 
   for (const input of inputs) {
-    if (ignoreWorkflows.includes(workflowName(input.run))) continue;
+    if (isIgnored(input.run, ignoreWorkflows)) continue;
     s.runs++;
     if (input.run.run_attempt > 1) s.rerunRuns++;
     if (input.run.conclusion === 'cancelled') s.cancelledRuns++;
@@ -270,7 +271,7 @@ export function weekly(
   /** Run id to PR number for runs GitHub no longer links to their PR (prsForUnlinkedRuns). */
   prByRun: ReadonlyMap<number, number> = new Map(),
 ): WeeklySummary {
-  const kept = inputs.filter((i) => !ignoreWorkflows.includes(workflowName(i.run)));
+  const kept = inputs.filter((i) => !isIgnored(i.run, ignoreWorkflows));
   const totals = summarize(kept, pricing);
   const wfs = new Map<string, WorkflowLine>();
   const prs = new Map<number, PrLine>();

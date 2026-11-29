@@ -1,10 +1,13 @@
 # Chaffbroom Winnow for GitLab CI: deletes preview environments whose merge request is merged,
 # closed or missing, or that are past their TTL (rules in .winnow.yml). Plan mode lists and
 # deletes nothing; set mode: apply when the plan looks right.
-# Runs in scheduled pipelines whose schedule description contains "winnow", from Build >
-# Pipelines > Run pipeline, and (on_default_branch: true) after each merge into the default
-# branch. Needs a masked CI/CD variable GITLAB_TOKEN (read_api; api for gitlab_environments)
-# and each preview provider's token (NEON_API_KEY, VERCEL_TOKEN, ...).
+# Runs only on protected refs (the default branch): in scheduled pipelines whose description
+# contains "winnow", from Build > Pipelines > Run pipeline, and (on_default_branch: true) after
+# each merge into the default branch. Never in merge request pipelines.
+# Tokens, each a PROTECTED and masked CI/CD variable, so no MR or branch pipeline sees them:
+# WINNOW_GITLAB_TOKEN (falls back to GITLAB_TOKEN): a project access token, Reporter and
+# read_api (Developer and api only for gitlab_environments, which stops environments), and each
+# preview provider's token (NEON_API_KEY, VERCEL_TOKEN, ...).
 spec:
   inputs:
     stage:
@@ -20,9 +23,9 @@ spec:
       default: false
       description: Also sweep after each push to the default branch (a merged MR).
     image:
-      default: node:22-alpine
+      default: node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a
     command:
-      default: "npx --yes chaffbroom@0.4.2"
+      default: "npx --yes chaffbroom@0.5.0"
 ---
 chaffbroom-winnow:
   stage: $[[ inputs.stage ]]
@@ -33,11 +36,15 @@ chaffbroom-winnow:
     WINNOW_MODE: $[[ inputs.mode ]]
     WINNOW_ON_DEFAULT_BRANCH: "$[[ inputs.on_default_branch ]]"
   rules:
+    # Protected refs only: the protected variables are there, and no MR or feature branch runs it.
+    - if: $CI_COMMIT_REF_PROTECTED != "true" || $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: never
     - if: $CI_PIPELINE_SOURCE == "schedule" && $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /winnow/i
     - if: $CI_PIPELINE_SOURCE == "web"
       when: manual
       allow_failure: true
     - if: $WINNOW_ON_DEFAULT_BRANCH == "true" && $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   script:
+    - if [ -n "${WINNOW_GITLAB_TOKEN:-}" ]; then export GITLAB_TOKEN="$WINNOW_GITLAB_TOKEN"; fi
     - if [ "$WINNOW_MODE" = "apply" ]; then set -- apply --yes; else set -- plan; fi
     - $[[ inputs.command ]] winnow "$@" --max-deletes "$[[ inputs.max_deletes ]]"

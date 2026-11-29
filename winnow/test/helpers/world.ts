@@ -73,9 +73,14 @@ export function world() {
     return PULLS[n] ? PULLS[n] : { status: 404, body: { message: 'Not Found' } };
   });
   m.on('GET', `${GH}/pulls?`, (c) => {
-    const head = new URL(c.url).searchParams.get('head')!;
+    const sp = new URL(c.url).searchParams;
+    const head = sp.get('head');
+    const state = sp.get('state');
+    const pulls = Object.values(PULLS).filter((p) => !state || state === 'all' || p.state === state);
+    // No head: the PR-list probe (prAccess).
+    if (!head) return pulls.slice(0, Number(sp.get('per_page') ?? 30));
     const branch = head.split(':')[1];
-    return Object.values(PULLS).filter((p) => p.head.ref === branch);
+    return pulls.filter((p) => p.head.ref === branch);
   });
   // Neon
   m.on('GET', /console\.neon\.tech\/api\/v2\/projects\/proj-1\/branches\?limit=100&cursor=cursor-2/, fixture('neon-branches-page2.json'));

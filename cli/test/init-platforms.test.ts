@@ -45,8 +45,13 @@ describe('init --platform gitlab', () => {
     const cfg = parseConfig(readFileSync(join(dir, '.winnow.yml'), 'utf8'), {});
     expect(cfg.host).toMatchObject({ platform: 'gitlab', path: 'acme/web/shop' });
     expect(Object.keys(cfg.providers)).toEqual(['vercel']);
-    expect(r.out).toContain('glab variable set GITLAB_TOKEN --masked -R acme/web/shop');
-    expect(r.out).toContain('glab variable set VERCEL_TOKEN --masked -R acme/web/shop');
+    // Finding 2: no single api token for every job; Winnow's token and the provider tokens are protected.
+    expect(r.out).toContain('glab variable set TOLLBOOK_GITLAB_TOKEN --masked -R acme/web/shop');
+    expect(r.out).toContain('glab variable set WINNOW_GITLAB_TOKEN --masked --protected -R acme/web/shop');
+    expect(r.out).toContain('glab variable set VERCEL_TOKEN --masked --protected -R acme/web/shop');
+    expect(r.out).not.toContain('glab variable set GITLAB_TOKEN');
+    expect(r.out).not.toMatch(/personal access token with the api scope/);
+    expect(r.out).toMatch(/Never run a fork's MR pipeline in this project/);
     expect(r.out).toContain('--description "Chaffbroom Tollbook weekly"');
   });
 
@@ -80,8 +85,21 @@ describe('init --platform gitlab', () => {
       const jobs = Object.keys(parse(body!.replace(/\$\[\[ inputs\.\w+ \]\]/g, 'X')) as object);
       expect(jobs).toEqual([`chaffbroom-${name}`]);
       expect(text).toContain(`"npx --yes ${BRAND.npmName}@${BRAND.version}"`);
-      expect(text).not.toMatch(/GITLAB_TOKEN:|\$CI_JOB_TOKEN/);
+      expect(text).not.toMatch(/^\s+GITLAB_TOKEN:|\$CI_JOB_TOKEN/m);
+      // Finding 13: the image is pinned by digest.
+      expect(text).toMatch(/default: node:22-alpine@sha256:[0-9a-f]{64}\n/);
     }
+  });
+
+  it('Winnow and the weekly job run only on protected refs, never in MR pipelines (finding 2)', () => {
+    for (const name of ['winnow', 'tollbook-weekly']) {
+      const text = readFileSync(join(ROOT, 'gitlab', 'templates', `${name}.yml`), 'utf8');
+      const job = Object.values(parse(text.split('\n---\n')[1]!.replace(/\$\[\[ inputs\.\w+ \]\]/g, 'X')) as object)[0] as { rules: { if: string; when?: string }[] };
+      expect(job.rules[0]).toMatchObject({ when: 'never' });
+      expect(job.rules[0]!.if).toContain('$CI_COMMIT_REF_PROTECTED != "true"');
+    }
+    expect(readFileSync(join(ROOT, 'gitlab', 'templates', 'winnow.yml'), 'utf8')).toContain('export GITLAB_TOKEN="$WINNOW_GITLAB_TOKEN"');
+    expect(readFileSync(join(ROOT, 'gitlab', 'templates', 'tollbook.yml'), 'utf8')).toContain('export GITLAB_TOKEN="$TOLLBOOK_GITLAB_TOKEN"');
   });
 
   it('detects review apps (environment with on_stop) as gitlab_environments', async () => {
@@ -98,6 +116,11 @@ describe('init --platform bitbucket', () => {
     const r = await run(dir, '--yes');
     expect(r.code).toBe(0);
     const yml = readFileSync(join(dir, 'bitbucket-pipelines.yml'), 'utf8');
+    // Finding 5: Winnow's tokens are deployment variables; no account-wide token is recommended.
+    expect(yml).toContain('deployment: chaffbroom-winnow');
+    expect(yml).not.toMatch(/image: node:22-alpine\n/);
+    expect(r.out).toContain('WINNOW_BITBUCKET_TOKEN');
+    expect(r.out).not.toMatch(/or an Atlassian API token/);
     const doc = parse(yml) as { pipelines: { custom: object; 'pull-requests': object } };
     expect(Object.keys(doc.pipelines.custom)).toEqual(['chaffbroom-tollbook-weekly', 'chaffbroom-winnow']);
     expect(yml).toContain(`\${CHAFFBROOM:-npx --yes ${BRAND.npmName}@${BRAND.version}}`);

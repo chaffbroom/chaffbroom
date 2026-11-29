@@ -1,7 +1,11 @@
 # Chaffbroom Tollbook for GitLab CI: what the merge request's pipelines cost (GitLab.com compute
 # minutes, retried and cancelled jobs included) as one sticky MR note, and an optional budget
 # gate that fails the pipeline. It runs last (.post), also when earlier jobs failed.
-# Needs a masked CI/CD variable GITLAB_TOKEN (api scope; read_api without the note).
+# Token: CI/CD variable TOLLBOOK_GITLAB_TOKEN (falls back to GITLAB_TOKEN), masked: a PROJECT
+# access token with the Reporter role and the api scope (read_api with comment: false), short
+# expiry. Merge request pipelines run on unprotected refs, so this one variable cannot be
+# protected; keep it to that Reporter token, which can read the project and post notes, nothing
+# more. Never run a fork's MR pipeline in this project: its code would get the variable.
 spec:
   inputs:
     stage:
@@ -15,10 +19,10 @@ spec:
       default: true
       description: Create or update the sticky MR note.
     image:
-      default: node:22-alpine
-      description: Any image with Node 20 or newer and npx.
+      default: node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a
+      description: Any image with Node 20 or newer and npx (default node:22-alpine, pinned by digest).
     command:
-      default: "npx --yes chaffbroom@0.4.2"
+      default: "npx --yes chaffbroom@0.5.0"
       description: How to run the Chaffbroom CLI (the npm package, pinned to a version).
 ---
 chaffbroom-tollbook:
@@ -35,6 +39,7 @@ chaffbroom-tollbook:
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_OPEN_MERGE_REQUESTS
       when: always
   script:
+    - if [ -n "${TOLLBOOK_GITLAB_TOKEN:-}" ]; then export GITLAB_TOKEN="$TOLLBOOK_GITLAB_TOKEN"; fi
     - set -- mr --out tollbook.md
     - if [ "$TOLLBOOK_COMMENT" = "true" ]; then set -- "$@" --comment; fi
     - if [ -n "$TOLLBOOK_BUDGET" ]; then set -- "$@" --budget "$TOLLBOOK_BUDGET"; fi

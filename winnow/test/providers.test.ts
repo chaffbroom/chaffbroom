@@ -153,7 +153,13 @@ describe('tokens', () => {
     expect(() => provider('neon', world(), {})).toThrow(/NEON_API_KEY is not set/);
   });
   it('token_env overrides the variable name', () => {
-    const yaml = 'providers: { neon: { project_id: p, token_env: MY_NEON } }';
-    expect(() => provider('neon', world(), { MY_NEON: 'x' }, yaml)).not.toThrow();
+    const yaml = 'providers: { neon: { project_id: p, token_env: MY_NEON_TOKEN } }';
+    expect(() => provider('neon', world(), { MY_NEON_TOKEN: 'x' }, yaml)).not.toThrow();
+  });
+
+  it('token_env cannot name an unrelated secret (finding 9: it would be sent to the provider)', () => {
+    for (const [prov, name] of [['neon', 'AWS_SECRET_ACCESS_KEY'], ['neon', 'MY_NEON'], ['gitlab_environments', 'NEON_API_KEY'], ['vercel', 'vercel_token']]) {
+      expect(() => parseConfig(`providers: { ${prov}: { project_id: p, project: g/p, token_env: ${name} } }`, {}), `${prov} ${name}`).toThrow(/token_env .* is not allowed/);
+    }
   });
 });

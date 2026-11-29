@@ -17,8 +17,9 @@ full commit of its release tag (`uses: chaffbroom/tollbook@<commit> # v0.3.2`). 
 exists once the Action repos are published, and it goes into the npm package (brand.json
 `actionPin`, written into `cli/templates/*.yml` and `cli/src/brand.ts` by `npm run brand:sync`).
 So the Action repos go out first, the pin is recorded, and only then is the npm version tagged.
-The Action repos' trees hold no pin (READMEs and examples show a placeholder and `@v0`), so
-recording the pin does not change them. The Release workflow runs
+The Action repos' READMEs hold no pin, and their examples pin the commit of the *previous*
+release (brand.json `actionPin` when they are cut); recording the new pin changes the examples
+in this repository for the next cut, never a published tree. The Release workflow runs
 `node scripts/pin-actions.mjs --check` and stops if the pin is not the commit of this
 version's tag in each Action repo.
 
@@ -42,9 +43,13 @@ version's tag in each Action repo.
    GitHub Actions, with organization or user `chaffbroom`, repository `chaffbroom`, workflow
    filename `release.yml` and environment `npm`. Then Settings > Publishing access: "Require
    two-factor authentication and disallow tokens". From now on only the workflow publishes.
-4. **GitHub environment.** In `chaffbroom/chaffbroom`: Settings > Environments > New
-   environment `npm`. Optionally limit it to tags matching `v*` and add yourself as a required
-   reviewer, so every publish waits for your click.
+4. **GitHub environment and tags.** In `chaffbroom/chaffbroom` (done 29 Nov 2026; the same
+   with `gh api`):
+   - Settings > Environments > `npm`: required reviewer **you** (every publish waits for your
+     click), deployment branches and tags: **tags matching `v*`** only.
+   - Settings > Rules > Rulesets: a tag ruleset "release tags" on `refs/tags/v*` restricting
+     creation, update and deletion, with only repository admins (and org admins) as bypass. So
+     nobody else can push a tag that starts the Release workflow, or move `v0`.
 5. **Action repositories.** Create `chaffbroom/winnow` and `chaffbroom/tollbook`: public,
    empty (no README, licence or .gitignore). The first run of the action-repo publish script
    (step 4 below) fills them.
@@ -81,10 +86,13 @@ version's tag in each Action repo.
    git tag -f v0 v0.3.0 && git push -f origin v0
    ```
 
-   The version tag starts the Release workflow: the pin check, every suite, the build, a check
-   that the committed bundles are current, then `npm publish --provenance`. If that version is
-   on npm already (the first one, published by hand), it says so and publishes nothing. `v0`
-   does not start it.
+   The version tag starts the Release workflow, in two jobs. `build` (no OIDC token, no
+   environment): the pin check, every suite, the build, a check that the committed bundles are
+   current, and `npm pack`. `publish` (environment `npm`, `id-token: write`, no checkout, no
+   install): waits for your approval (Actions > the run > Review deployments), checks the
+   tarball's SHA-256 against the build job's, then `npm publish <tarball> --provenance`. If that
+   version is on npm already (the first one, published by hand), it says so and publishes
+   nothing. `v0` does not start it.
 6. **Marketplace.** In each Action repository, draft a release at the new version tag with
    "Publish this Action to the GitHub Marketplace" ticked. Marketplace lists a version only
    from a release.

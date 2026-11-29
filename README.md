@@ -27,7 +27,9 @@ npx chaffbroom init --yes     # writes .winnow.yml and .github/workflows/{winnow
 
 `init` finds your preview providers (`vercel.json`, `fly.toml`, ...; or name them with
 `--provider`) and the workflows that run on your pull requests. It never asks for a token: it
-prints the `gh secret set` lines for the provider tokens, and `gh` asks you for each value.
+prints the `gh api` lines that create the environment `winnow` (usable only from the default
+branch) and the `gh secret set --env winnow` lines for the provider tokens, and `gh` asks you for
+each value.
 Winnow starts in plan mode (it lists, it deletes nothing) until you set `WINNOW_MODE: apply`.
 Tollbook needs no secret. Try both locally first:
 
@@ -50,7 +52,9 @@ npx chaffbroom init --platform bitbucket   # bitbucket-pipelines.yml steps (prin
 ```
 
 `init` picks the platform from the origin remote when you leave `--platform` out. The jobs run
-`npx chaffbroom@<version>` with your `GITLAB_TOKEN` or `BITBUCKET_TOKEN`. Details, limits and
+`npx chaffbroom@<version>` with your own tokens: on GitLab, a Reporter project token for the MR
+note and protected variables for Winnow and the providers; on Bitbucket, a repository access
+token and deployment variables for Winnow. Details, limits and
 what each number means: [gitlab/README.md](gitlab/README.md),
 [bitbucket/README.md](bitbucket/README.md).
 

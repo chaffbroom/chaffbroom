@@ -1,3 +1,4 @@
+import { parse } from 'yaml';
 // scripts/pin-actions.mjs: the npm package can only pin an Action release that exists. It reads
 // the v<version> tag of each Action repo (local bare repos here; no network) into brand.json,
 // and --check (the Release workflow) fails when a pin is not that tag's commit.
@@ -81,5 +82,27 @@ describe('pin-actions', () => {
     const check = wf.indexOf('node scripts/pin-actions.mjs --check');
     expect(check).toBeGreaterThan(-1);
     expect(check).toBeLessThan(wf.indexOf('npm publish'));
+  });
+});
+
+// Finding 6: the job that runs third-party code (npm ci, the tests) never holds the OIDC token.
+describe('release.yml', () => {
+  it('builds and tests without id-token; publishes only the packed tarball, in the npm environment', () => {
+    const wf = parse(readFileSync(join(ROOT, '.github', 'workflows', 'release.yml'), 'utf8')) as any;
+    expect(Object.keys(wf.jobs)).toEqual(['build', 'publish']);
+    const { build, publish } = wf.jobs;
+    expect(build.permissions).toEqual({ contents: 'read' });
+    expect(build.environment).toBeUndefined();
+    expect(wf.permissions).toEqual({ contents: 'read' });
+    const runs = (job: any) => job.steps.map((s: any) => `${s.uses ?? ''} ${s.run ?? ''}`).join('\n');
+    expect(runs(build)).toMatch(/npm ci/);
+    expect(runs(build)).not.toMatch(/npm publish/);
+    expect(publish.environment).toBe('npm');
+    expect(publish.permissions).toEqual({ 'id-token': 'write' });
+    expect(publish.needs).toBe('build');
+    expect(runs(publish)).not.toMatch(/actions\/checkout|npm ci|npm run|npm install (?!-g --ignore-scripts npm@)/);
+    expect(runs(publish)).toMatch(/sha256sum -c/);
+    expect(runs(publish)).toMatch(/npm publish "pkg\/\$TARBALL" --provenance/);
+    for (const job of [build, publish]) for (const s of job.steps) if (s.uses) expect(s.uses).toMatch(/@[0-9a-f]{40}$/);
   });
 });

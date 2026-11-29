@@ -58,6 +58,9 @@ export function createVercel(settings: ProviderSettings, env: NodeJS.ProcessEnv,
             prNumber: prId && /^\d+$/.test(prId) ? Number(prId) : undefined,
             gitBranch: d.meta?.githubCommitRef ?? d.meta?.gitlabCommitRef ?? d.meta?.bitbucketCommitRef,
             headOwner: d.meta?.githubCommitOrg,
+            // The repository the Vercel GitHub integration built it from: PR numbers are only
+            // looked up in that repository (a project re-linked from another repo keeps old previews).
+            repo: d.meta?.githubOrg && d.meta?.githubRepo ? { platform: 'github', path: `${d.meta.githubOrg}/${d.meta.githubRepo}` } : undefined,
             meta: { state },
           });
         }

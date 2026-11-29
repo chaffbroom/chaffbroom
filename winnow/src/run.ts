@@ -119,10 +119,15 @@ export async function run(argv: string[], io: RunIO = {}): Promise<RunOutcome> {
     }
   }
   const prArg = values.pr ?? values.mr;
-  const pr = prArg !== undefined ? Number(prArg) : undefined;
-  if (pr !== undefined && !Number.isInteger(pr)) {
-    return fail(2, '--pr must be a number');
+  if (prArg !== undefined && !/^[1-9]\d{0,9}$/.test(prArg)) {
+    return fail(2, '--pr must be a PR (MR) number');
   }
+  const pr = prArg !== undefined ? Number(prArg) : undefined;
+  const maxArg = values['max-deletes'];
+  if (maxArg !== undefined && !/^\d{1,9}$/.test(maxArg)) {
+    return fail(2, `--max-deletes must be a whole number 0 or more, got "${oneLine(maxArg)}"`);
+  }
+  const max = maxArg !== undefined ? Number(maxArg) : undefined;
 
   try {
     const env = io.env ?? process.env;
@@ -147,7 +152,6 @@ export async function run(argv: string[], io: RunIO = {}): Promise<RunOutcome> {
     outcome.toDelete = p.verdicts.filter((v) => v.action === 'delete').length;
     let results;
     if (command === 'apply') {
-      const max = values['max-deletes'] !== undefined ? Number(values['max-deletes']) : undefined;
       results = await apply(p, { yes: true, maxDeletes: max });
       outcome.deleted = results.filter((r) => r.deleted).length;
       outcome.failed = results.filter((r) => !r.deleted).length;

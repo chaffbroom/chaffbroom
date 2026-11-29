@@ -129,6 +129,22 @@ export class GitHub {
     return this.get<{ full_name: string; private: boolean }>(this.url(''));
   }
 
+  /**
+   * A file of the repository at `ref` (a branch), as text; null when there is none (404).
+   * Used for the config of the PR's base branch, which the PR cannot change.
+   */
+  async getFile(path: string, ref: string): Promise<string | null> {
+    const enc = path.replace(/^\.\//, '').split('/').map(encodeURIComponent).join('/');
+    try {
+      const body = await requestJson<unknown>(this.fetchFn, this.url(`/contents/${enc}`, { ref }), { headers: { ...this.headers, accept: 'application/vnd.github.raw+json' } });
+      if (body === undefined || body === null) return '';
+      return typeof body === 'string' ? body : JSON.stringify(body);
+    } catch (e) {
+      if (e instanceof HttpError && e.status === 404) return null;
+      throw e;
+    }
+  }
+
   getPull(n: number) {
     return this.get<GhPull>(this.url(`/pulls/${n}`));
   }

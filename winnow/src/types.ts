@@ -24,6 +24,11 @@ export interface PreviewResource {
   gitBranch?: string;
   /** Owner of the head repo when the provider names it (fork PRs: head is `owner:branch`). */
   headOwner?: string;
+  /**
+   * The repository the provider says the preview was built from (Vercel `githubOrg`/`githubRepo`),
+   * when it names one. A preview of another repository is never judged by this repository's PRs.
+   */
+  repo?: { platform: 'github' | 'gitlab' | 'bitbucket'; path: string };
   url?: string;
   /** Provider says hands off: default/primary/protected branch, production, latest version. */
   protected?: boolean;
@@ -77,14 +82,22 @@ export interface ApplyResult {
 /**
  * The pull (merge) request lookups Winnow needs, the same on every host (hosts.ts, github.ts,
  * gitlab.ts, bitbucket.ts). Fail closed: `repoAccess()` is true only when the repository itself
- * answered 200 with this token; `getPull` returns null only on a 404 for that number; every
- * other failure throws.
+ * answered 200 with this token; `prAccess()` only when the PR (MR) list answered 200 with at
+ * least one PR, which proves the token can read PRs; `getPull` returns null only on a 404 for
+ * that number, and that 404 means "missing" only with `prAccess()`; every other failure throws.
  */
 export interface PrSource {
   readonly platform: 'github' | 'gitlab' | 'bitbucket';
   readonly path: string;
   repoAccess(): Promise<boolean>;
+  /** True only when listing the repository's PRs (MRs) answered 200 with at least one entry. */
+  prAccess(): Promise<boolean>;
+  /** The repository's default branch, from the same probe as `repoAccess()`; undefined when unknown. */
+  defaultBranch(): Promise<string | undefined>;
   getPull(number: number): Promise<PrInfo | null>;
-  /** Most recently updated PR (any state) from `branch`, an open one preferred; null when none found (not proof). */
+  /**
+   * The PR of `branch`: an open one if any (looked up on its own, so no number of closed PRs can
+   * hide it), else the closed one that closed last; null when none found (not proof).
+   */
   findByBranch(branch: string, headOwner?: string): Promise<PrInfo | null>;
 }

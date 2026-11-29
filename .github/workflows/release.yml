@@ -1,6 +1,14 @@
-# Release: on a version tag (v1.2.3; not the moving v0), run every suite, build, check that the committed bundles are what the
-# source builds, and publish the `chaffbroom` npm package with npm trusted publishing (OIDC, no
-# token anywhere) and provenance. The one-time setup and the order of a release: RELEASING.md.
+# Release: on a version tag (v1.2.3; not the moving v0), in two jobs.
+#
+# 1. build: every suite, the build, the check that the committed bundles are what the source
+#    builds, and `npm pack`. It installs the dev dependencies and runs their code (esbuild's
+#    install script, vitest, ...), so it gets NO id-token and no environment: nothing in it can
+#    publish.
+# 2. publish: in the `npm` environment (required reviewer, tags v* only), with `id-token: write`
+#    for npm trusted publishing (OIDC, no token anywhere) and provenance. It checks out nothing
+#    and installs nothing: it publishes the one tarball job 1 packed, after checking its SHA-256.
+#
+# The one-time setup and the order of a release: RELEASING.md.
 name: Release
 
 on:
@@ -15,14 +23,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  build:
     # Only in the public repository: the trusted publisher on npm names it.
     if: github.repository == 'chaffbroom/chaffbroom'
     runs-on: ubuntu-latest
-    environment: npm
     permissions:
       contents: read
-      id-token: write           # npm trusted publishing and provenance
+    outputs:
+      tarball: ${{ steps.pack.outputs.tarball }}
+      sha256: ${{ steps.pack.outputs.sha256 }}
+      version: ${{ steps.pack.outputs.version }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -30,9 +40,6 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
-          registry-url: "https://registry.npmjs.org"
-      - name: npm 11.5.1 or newer (trusted publishing)
-        run: npm install -g npm@11.21.3
       - name: The tag is the package version
         env:
           TAG: ${{ github.ref_name }}
@@ -49,11 +56,53 @@ jobs:
         run: npm run all
       - name: The committed bundles are what the source builds
         run: git diff --exit-code -- winnow/dist tollbook/dist cli/dist
-      - name: Publish to npm
+      - name: Pack the npm package
+        id: pack
         run: |
-          version=$(node -p 'require("./cli/package.json").version')
-          if npm view "chaffbroom@$version" version >/dev/null 2>&1; then
-            echo "chaffbroom@$version is on npm already (the first version is published by hand, RELEASING.md); nothing to publish"
+          mkdir -p pkg
+          npm pack --workspace cli --pack-destination pkg
+          tarball=$(cd pkg && ls chaffbroom-*.tgz)
+          {
+            echo "tarball=$tarball"
+            echo "sha256=$(sha256sum "pkg/$tarball" | cut -d' ' -f1)"
+            echo "version=$(node -p 'require("./cli/package.json").version')"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-package
+          path: pkg/${{ steps.pack.outputs.tarball }}
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      id-token: write           # npm trusted publishing and provenance; nothing else
+    steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+      - name: npm 11.5.1 or newer (trusted publishing)
+        run: npm install -g --ignore-scripts npm@11.21.3
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-package
+          path: pkg
+      - name: The tarball is the one the build job packed
+        env:
+          TARBALL: ${{ needs.build.outputs.tarball }}
+          SHA256: ${{ needs.build.outputs.sha256 }}
+        run: echo "$SHA256  pkg/$TARBALL" | sha256sum -c -
+      - name: Publish to npm
+        env:
+          TARBALL: ${{ needs.build.outputs.tarball }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          if npm view "chaffbroom@$VERSION" version >/dev/null 2>&1; then
+            echo "chaffbroom@$VERSION is on npm already (the first version is published by hand, RELEASING.md); nothing to publish"
           else
-            npm publish --workspace cli --provenance --access public
+            npm publish "pkg/$TARBALL" --provenance --access public
           fi

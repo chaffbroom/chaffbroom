@@ -1,8 +1,8 @@
 /**
  * `init`: writes the GitHub workflows (and the Winnow config) for Winnow and Tollbook into a
  * repository. It shows the files first and writes them only with --yes. It never asks for a
- * secret and never writes one: it prints the `gh secret set` lines for the provider tokens,
- * and `gh` asks for each value itself.
+ * secret and never writes one: it prints the `gh secret set --env winnow` lines for the provider
+ * tokens (an environment only the default branch may use), and `gh` asks for each value itself.
  */
 import { githubRepo } from '../../tollbook/src/git.js';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -44,7 +44,8 @@ export const INIT_HELP = `${BRAND.bin} init: write the CI setup for ${BRAND.winn
 Usage: ${BRAND.bin} init [--yes | --dry-run] [--platform github|gitlab|bitbucket] [options]
 
 It shows the files it would write and writes nothing until you add --yes. It never asks for
-or writes a secret: it prints the \`gh secret set\` lines for the provider tokens.
+or writes a secret: it prints the \`gh secret set --env winnow\` lines (GitHub) or the CI/CD
+variables to add (GitLab, Bitbucket) for the tokens.
 
   -y, --yes              Write the files
       --dry-run          Show the files and write nothing (wins over --yes)
@@ -345,8 +346,15 @@ export async function init(argv: string[], io: InitIO = {}): Promise<number> {
     const secrets = [...new Set(providers.map((p) => PROVIDER_SECRETS[p].secret))];
     out(`  ${step++}. Fill in the ids in ${BRAND.winnow.configFile}, then try it with the tokens in your environment:`);
     out(`       npx ${BRAND.npmName} winnow plan`);
-    out(`  ${step++}. Add the provider tokens as repository secrets (gh asks for each value; keep them out of files and chat):`);
-    for (const s of secrets) out(`       gh secret set ${s}${repo ? ` --repo ${repo}` : ''}`);
+    const r = repo ? ` --repo ${repo}` : '';
+    const api = `repos/${repo ?? '{owner}/{repo}'}/environments/winnow`;
+    out(`  ${step++}. Create the environment "winnow", usable only from the default branch, so no other branch's`);
+    out(`     workflow or .winnow.yml can reach the provider tokens (Settings > Environments, or):`);
+    out(`       gh api -X PUT ${api} -F "deployment_branch_policy[protected_branches]=false" -F "deployment_branch_policy[custom_branch_policies]=true"`);
+    out(`       gh api -X POST ${api}/deployment-branch-policies -f type=branch -f name="$(gh repo view${repo ? ` ${repo}` : ''} --json defaultBranchRef -q .defaultBranchRef.name)"`);
+    out(`  ${step++}. Add the provider tokens as secrets of that environment, each with the least access its provider`);
+    out(`     allows (${BRAND.winnow.docsUrl.replace(/#.*$/, "")}#provider-tokens). gh asks for each value; keep them out of files and chat:`);
+    for (const s of secrets) out(`       gh secret set ${s} --env winnow${r}`);
     out(`     Winnow runs in plan mode (it lists, it deletes nothing) until you set WINNOW_MODE: apply in ${join(WORKFLOWS, 'winnow.yml')}.`);
   }
   if (doTollbook) out(`  ${step++}. Tollbook needs no secret: it uses the workflow's GITHUB_TOKEN.`);

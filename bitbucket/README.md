@@ -17,17 +17,29 @@ Tollbook step **last** in your `pull-requests` pipeline, and the two `custom` pi
 
 Then, in Repository settings > Pipelines:
 
-1. **Repository variables**, Secured:
-   - `BITBUCKET_TOKEN`: a repository access token with Pull requests: Write and Pipelines: Read
-     (Issues: Write for the weekly issue), or an Atlassian API token (scopes `read:pipeline:bitbucket`,
-     `read:pullrequest:bitbucket`, `write:pullrequest:bitbucket`, `read:repository:bitbucket`) together with the variable
-     `BITBUCKET_EMAIL`, the account's email (not secret).
-     Name a repository access token `Chaffbroom`: its comments and issues then show Chaffbroom as
-     the author.
-   - Winnow: each preview provider's token (`NEON_API_KEY`, `VERCEL_TOKEN`, ...).
-   - Optional: `TOLLBOOK_BUDGET` (USD) for the budget gate; `WINNOW_MODE=apply` when Winnow's
-     plan looks right; `CHAFFBROOM` to run another command than `npx --yes chaffbroom@<version>`.
-2. **Schedules**: `custom: chaffbroom-tollbook-weekly` weekly, `custom: chaffbroom-winnow` daily.
+1. **Repository variable** `BITBUCKET_TOKEN`, Secured: a **repository** access token with Pull
+   requests: Write and Pipelines: Read (Issues: Write for the weekly issue), nothing more. Every
+   pipeline of the repository can read a repository variable, the pull-requests pipeline that any
+   branch push runs included, so anyone who can push can use it: keep it to this one repository
+   and these scopes. Name it `Chaffbroom`: its comments and issues then show Chaffbroom as the
+   author. Do not use an Atlassian API token (with `BITBUCKET_EMAIL`): it acts as your account
+   on every workspace and repository you can reach. (The CLIs still accept one, for runs on your
+   own machine.)
+2. **Deployment environment** `chaffbroom-winnow` (Repository settings > Deployments, e.g. under
+   Production; on Premium, restrict it to the main branch with deployment permissions). Its
+   **deployment variables**, Secured, reach only the Winnow step (`deployment: chaffbroom-winnow`):
+   - `WINNOW_BITBUCKET_TOKEN`: a repository access token with Pull requests: Read;
+   - each preview provider's token (`NEON_API_KEY`, `VERCEL_TOKEN`, ...), each with the least
+     access its provider allows (see [Winnow: provider tokens](../winnow/README.md#provider-tokens));
+   - optional `WINNOW_MODE=apply` when Winnow's plan looks right.
+
+   Without Premium's branch restriction, anyone who can push can still start the custom pipeline
+   on their branch with its own `bitbucket-pipelines.yml`: the deployment variables then reach
+   their code. Keep write access to the people you would trust with those tokens.
+3. Optional repository variables: `TOLLBOOK_BUDGET` (USD) for the budget gate; `CHAFFBROOM` to run
+   another command than `npx --yes chaffbroom@<version>`.
+4. **Schedules**: `custom: chaffbroom-tollbook-weekly` weekly, `custom: chaffbroom-winnow` daily,
+   both on the main branch.
 
 ## What the numbers mean (Tollbook)
 
@@ -71,4 +83,4 @@ to (for Vercel, the deployment's Bitbucket branch maps it to its PR).
 ## A pipe?
 
 A Bitbucket pipe is a Docker image on a public registry. None is published yet; the steps above
-do the same with `node:22-alpine` and `npx`.
+do the same with `node:22-alpine` (pinned by digest) and `npx`.

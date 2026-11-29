@@ -32,7 +32,8 @@ branch: GitHub starts scheduled, `workflow_run` and manually run workflows only 
 
 It shows every file first and writes only with `--yes` (`--dry-run` never writes). A file that
 exists and differs is kept unless you add `--force`. It never asks for a token and never
-writes one: it prints the `gh secret set NAME` lines, and `gh` asks you for each value.
+writes one: it prints the `gh api` lines that create the environment `winnow` (default branch
+only) and the `gh secret set NAME --env winnow` lines, and `gh` asks you for each value.
 `npx chaffbroom init --help` lists the options.
 
 ## winnow, tollbook

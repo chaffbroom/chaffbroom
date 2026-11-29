@@ -1,7 +1,7 @@
 // Rewrites every machine-read brand field in the suite from ../brand.json:
 //   <product>/src/brand.ts                the GENERATED BRAND block (BRAND object)
 //   <product>/action.yml                  name, description, author
-//   <product>/examples/workflows/*.yml    `uses: <org>/<repo>/<product>@vN`
+//   <product>/examples/workflows/*.yml    `uses: <actionRepo>@<commit> # v<version>` (actionPin), like cli/templates
 //   <product>/package.json                name, version, description, license, author, bin
 //   <product>/LICENSE                     a one-line pointer to the root LICENSE (FSL-1.1-ALv2)
 //   cli/src/brand.ts                      the GENERATED BRAND block of the npm package (brand.json `cli`)
@@ -147,10 +147,6 @@ function actionYml(p) {
 }
 
 /** `uses: <org>/<product>@vN` or `uses: <org>/<repo>/<product>@vN` becomes the brand actionRef. */
-function exampleYml(...products) {
-  return (s) => products.reduce((t, p) => t.replace(new RegExp(`uses: [\\w.-]+/(?:[\\w.-]+/)?${p.dir}@v\\d+`, "g"), `uses: ${p.actionRef}`), s);
-}
-
 /** `<actionRepo>@<40-hex commit>`: the Action pinned to the commit of its v<version> tag. */
 export function pinnedRef(p) {
   if (!/^[0-9a-f]{40}$/.test(p.actionPin?.commit ?? "")) throw new Error(`brand.json: ${p.dir}.actionPin.commit must be a full 40-character commit SHA`);
@@ -218,7 +214,9 @@ export function plannedFiles() {
     plan(`${p.dir}/action.yml`, actionYml(p));
     const ex = join(ROOT, p.dir, "examples", "workflows");
     for (const f of existsSync(ex) ? readdirSync(ex).sort() : []) {
-      if (/\.ya?ml$/.test(f)) plan(`${p.dir}/examples/workflows/${f}`, exampleYml(p));
+      // Examples pin the commit of the last published release, like the workflows init writes;
+      // `@v0` (every 0.x release) is the documented opt-in.
+      if (/\.ya?ml$/.test(f)) plan(`${p.dir}/examples/workflows/${f}`, templateYml(p));
     }
     plan(`${p.dir}/package.json`, packageJson(p));
     plan(`${p.dir}/LICENSE`, () => licensePointer(p));
@@ -237,6 +235,11 @@ export function plannedFiles() {
     for (const f of existsSync(d) ? readdirSync(d).sort() : []) {
       if (/\.ya?ml$/.test(f)) plan(`${dir}/${f}`, npmPin);
     }
+  }
+  // The coding-agent prompts pin `npx chaffbroom@<version>` too.
+  const prompts = join(ROOT, "prompts");
+  for (const f of existsSync(prompts) ? readdirSync(prompts).sort() : []) {
+    if (/\.md$/.test(f)) plan(`prompts/${f}`, npmPin);
   }
   return files;
 }

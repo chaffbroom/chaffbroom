@@ -107,6 +107,19 @@ without access the comment says "Net cost unavailable" and carries on with list 
 See [`examples/.tollbook.yml`](examples/.tollbook.yml): `budget_usd`, `runner_map`,
 `ignore_workflows`, `weekly.days`/`weekly.top`, `max_runs`, `prices_file`.
 
+`ignore_workflows` lists workflow **files** (`.github/workflows/tollbook-pr.yml`, or just
+`tollbook-pr.yml`) or numeric workflow ids, never names: a workflow's `name:` is whatever its file
+says, and a PR can rename its expensive workflow to an ignored name. Since 0.5.0 a name there is
+a config error (exit 2) that says so.
+
+**Whose config.** In a `pull_request` or `pull_request_target` run in GitHub Actions the checkout
+can be the PR's own, so `pr` reads `.tollbook.yml` (budget, `runner_map`, `ignore_workflows`)
+from the PR's **base branch** through the API (`contents: read`), and uses the bundled prices
+instead of a `prices_file` in the checkout. The `workflow_run` workflow `init` writes checks out
+the default branch, so its config is the default branch's already. On GitLab and Bitbucket the
+MR (PR) pipeline is defined by the MR's own `.gitlab-ci.yml` / `bitbucket-pipelines.yml`, so
+there too the gate is only as strong as the MR author's honesty.
+
 ## CLI
 
 `npx chaffbroom tollbook <command>` (the npm package `chaffbroom`, Node 20+), or
@@ -139,6 +152,13 @@ their own comment; such a comment is never edited or followed, we post our own. 
 fails (a fork PR's read-only token), it is a warning: the budget gate still decides the exit
 code.
 
+**The comment can be edited by the PR's own workflows.** With `GITHUB_TOKEN`, the comment is
+posted as `github-actions[bot]`, and every workflow run in the repository posts as that same
+identity, the PR's own workflows included. A PR author with write access can therefore edit
+"our" comment from a workflow on their branch. Treat the figures in the comment as a report, not
+as evidence; for a comment only Tollbook can write, post it with a token of its own (a GitHub App
+or a bot account's token, `comment-author`).
+
 Workflow names, job names, runner labels and anything quoting them come from whoever can push
 a workflow file, so they are escaped (`src/markdown.ts`) in the comment,
 the job summary and the weekly issue: no HTML, no Markdown, no `@mentions`, no forged marker,
@@ -146,6 +166,12 @@ no extra table cells. Log lines are kept to one line, so a name cannot start a
 `::workflow-command::`.
 
 ## Budget gate timing
+
+**The gate is advisory against a PR's author.** In a `pull_request` workflow, the workflow file
+is the PR's own: the PR can change the `budget` input or remove the cost job. Tollbook reads
+`.tollbook.yml` from the base branch (above), and ignores workflows only by file, so renaming a
+workflow does not hide its cost; a required check that only a default-branch workflow can set
+needs the `workflow_run` variant.
 
 The gate runs when the `cost` job runs: last in its workflow (`needs:` the other jobs,
 `if: always()`). It counts what is finished at that moment. Jobs still running (the cost job

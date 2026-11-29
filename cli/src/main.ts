@@ -1,5 +1,5 @@
 /**
- * The npm package's one command: `init` writes the workflows; `winnow` and `tollbook` hand the
+ * The npm package's one command: `init` writes the CI setup (GitHub, GitLab, Bitbucket); `winnow` and `tollbook` hand the
  * rest of the command line to the products' own CLIs, so the flags are exactly theirs.
  */
 import { run as tollbook } from '../../tollbook/src/run.js';
@@ -10,14 +10,17 @@ import { init } from './init.js';
 export const HELP = `${BRAND.suite} ${BRAND.version}: ${BRAND.winnow.displayName} and ${BRAND.tollbook.displayName} from one command.
 
 Usage:
-  ${BRAND.bin} init [--yes] [--dry-run] [--provider ID] ...   write the GitHub workflows (shows them first)
+  ${BRAND.bin} init [--yes] [--dry-run] [--platform P] ...   write the CI setup: GitHub workflows, GitLab CI
+                                                             includes or Bitbucket Pipelines steps (shows them first)
   ${BRAND.bin} winnow plan|apply [flags]                      orphaned preview environments
-  ${BRAND.bin} tollbook pr|weekly|billing|prices [flags]      GitHub Actions cost per pull request
+  ${BRAND.bin} tollbook pr|weekly|billing|prices [flags]      CI cost per pull (merge) request: GitHub Actions,
+                                                             GitLab CI, Bitbucket Pipelines
   ${BRAND.bin} <command> --help                               the flags of each command
 
   -h, --help | -v, --version
 
-It calls only GitHub and your preview providers, with your own tokens from the environment.
+It calls only your repository's host (GitHub, GitLab or Bitbucket) and your preview providers,
+with your own tokens from the environment. Nothing calls a server of ours.
 Docs: ${BRAND.repoUrl}`;
 
 export interface MainIO {

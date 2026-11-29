@@ -7,8 +7,8 @@ runner_map:                   # labels GitHub's price table cannot know about
   build-farm: self-hosted     # treated as $0
   partner-runner: 0.004       # or a custom USD/minute rate
 
-ignore_workflows:
-  - Chaffbroom Tollbook                   # don't count the cost job itself
+ignore_workflows:                         # workflow FILES (or ids), never names: a PR can rename a workflow
+  - .github/workflows/tollbook-pr.yml     # don't count the cost workflow itself
 
 weekly:
   days: 7

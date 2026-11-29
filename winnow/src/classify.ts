@@ -8,8 +8,16 @@ export interface ClassifyContext {
   /** The pull (merge) request lookups of the repository's host; null without a repository. */
   github: PrSource | null;
   protect: string[];
+  /** Long-lived branches (protected_branches); the repository's default branch is added at run time. */
+  protectedBranches?: RegExp[];
   now: Date;
 }
+
+/**
+ * Slack for clocks: a preview made up to this long after its branch's PR closed still counts as
+ * that PR's preview (a deploy that finished just after the merge).
+ */
+export const CLOSE_SLACK_MS = 5 * 60_000;
 
 function matchNumber(re: RegExp, ...texts: (string | undefined)[]): number | undefined {
   for (const t of texts) {
@@ -25,7 +33,8 @@ function isProtectedName(name: string, branch: string | undefined, protect: stri
 }
 
 type Found =
-  | { kind: 'found'; pr: PrInfo }
+  /** `via`: the PR came from the preview's branch (reused and long-lived branch rules apply), or from a number. */
+  | { kind: 'found'; pr: PrInfo; via: 'branch' | 'number' }
   /** An explicit PR number was looked up and GitHub answered 404. The only evidence of a missing PR. */
   | { kind: 'number-404'; prNumber: number }
   /** The branch has no PR we could find. Not proof that none exists (forks, search limits). */
@@ -57,7 +66,7 @@ async function findPr(
 ): Promise<Found> {
   const byNumber = async (n: number): Promise<Found> => {
     const pr = await github.getPull(n);
-    return pr ? { kind: 'found', pr } : { kind: 'number-404', prNumber: n };
+    return pr ? { kind: 'found', pr, via: 'number' } : { kind: 'number-404', prNumber: n };
   };
   try {
     if (resource.prNumber !== undefined) return await byNumber(resource.prNumber);
@@ -66,10 +75,10 @@ async function findPr(
       const byBranch =
         (await github.findByBranch(branch)) ??
         (resource.headOwner ? await github.findByBranch(branch, resource.headOwner) : null);
-      if (byBranch) return { kind: 'found', pr: byBranch };
+      if (byBranch) return { kind: 'found', pr: byBranch, via: 'branch' };
       if (fromName !== undefined) {
         const pr = await github.getPull(fromName);
-        if (pr && pr.headRef === branch) return { kind: 'found', pr };
+        if (pr && pr.headRef === branch) return { kind: 'found', pr, via: 'branch' };
       }
       return { kind: 'branch-miss' };
     }
@@ -87,9 +96,15 @@ async function findPr(
  * number returned 404 AND repo access was verified), ttl-expired (older than TTL), no-pr-mapping
  * (also: a branch with no PR found). Without verified repo access no PR-based reason is ever
  * produced and the preview is kept (`unverified`). A failed PR lookup keeps the preview.
- * `no-pr-mapping` alone is reported but only deleted when `reap_unmapped: true`.
+ * A resource with no PR (`no-pr-mapping`, alone or with `ttl-expired`) is only ever deleted with
+ * `reap_unmapped: true`: a TTL alone never deletes an unmapped resource (default deny).
  * `ttl-expired` alone never deletes a preview whose PR is open, or whose PR state is unknown
  * (mapped, but no GitHub access), unless `reap_open: true`.
+ * A 404 on a PR number is `pr-missing` only when the token is proven to read PRs (`prAccess`);
+ * otherwise the PR state is unknown and the preview is kept.
+ * Reused and long-lived branches: a closed PR found by the preview's branch counts only when the
+ * preview was made before that PR closed (and no open PR of the branch exists); the default branch
+ * and `protected_branches` are never reaped.
  */
 export async function classify(resource: PreviewResource, ctx: ClassifyContext): Promise<Verdict> {
   const { settings, now } = ctx;
@@ -107,6 +122,20 @@ export async function classify(resource: PreviewResource, ctx: ClassifyContext):
     if (m?.[1]) branch = m[1];
   }
 
+  // Long-lived branches: protected_branches by branch or name, and the repository's default branch.
+  const longLived = (ctx.protectedBranches ?? []).some((re) => re.test(resource.name) || (branch !== undefined && re.test(branch)));
+  if (longLived) return { ...base, note: 'protected (long-lived branch: protected_branches)' };
+  if (ctx.github && (await ctx.github.repoAccess())) {
+    const def = await ctx.github.defaultBranch();
+    if (def !== undefined && (branch === def || resource.name === def)) return { ...base, note: 'protected (the default branch)' };
+  }
+
+  // A preview the provider says was built from another repository is not this repository's to judge.
+  const host = ctx.github;
+  if (host && resource.repo && (resource.repo.platform !== host.platform || resource.repo.path.toLowerCase() !== host.path.toLowerCase())) {
+    return { ...base, note: `built from ${resource.repo.platform} ${resource.repo.path}, not ${host.path}; kept` };
+  }
+
   const reasons: OrphanReason[] = [];
   let pr: PrInfo | undefined;
   let prNumber: number | undefined;
@@ -116,6 +145,7 @@ export async function classify(resource: PreviewResource, ctx: ClassifyContext):
 
   let unverified = false;
   let branchMiss = false;
+  let reusedNote: string | undefined;
   if (ctx.github && hasMapping) {
     if (!(await ctx.github.repoAccess())) {
       // A 404 from GitHub means nothing without repo access: do not look up, do not classify.
@@ -126,14 +156,30 @@ export async function classify(resource: PreviewResource, ctx: ClassifyContext):
       if (found.kind === 'failed') {
         return { ...base, unverified: false, note: `${TERMS[ctx.github.platform].pr} lookup failed (${found.error}); kept` };
       }
+      const t = TERMS[ctx.github.platform];
+      if (found.kind === 'number-404' && !(await ctx.github.prAccess())) {
+        // A 404 proves the PR is missing only when this token can read PRs at all.
+        return {
+          ...base,
+          prNumber: found.prNumber,
+          note: `${t.pr} ${t.ref}${found.prNumber} not found, but this token is not proven to read ${t.pr}s (the ${t.pr} list was empty or unreadable): state unknown; kept`,
+        };
+      }
+      const reused =
+        found.kind === 'found' &&
+        found.via === 'branch' &&
+        found.pr.state === 'closed' &&
+        !(resource.createdAt && found.pr.closedAt && resource.createdAt.getTime() <= found.pr.closedAt.getTime() + CLOSE_SLACK_MS);
       if (found.kind === 'number-404') {
         prNumber = found.prNumber;
         reasons.push('pr-missing');
         prSettled = true;
-      } else if (found.kind === 'branch-miss') {
-        // Not proof the PR does not exist: treat as unmapped (reap_unmapped / TTL rules).
+      } else if (found.kind === 'branch-miss' || reused) {
+        // Not proof the PR does not exist: treat as unmapped (reap_unmapped / TTL rules). A closed
+        // PR of a reused branch that closed before this preview was made is not its PR either.
         branchMiss = true;
         reasons.push('no-pr-mapping');
+        if (reused && found.kind === 'found') reusedNote = `the branch's last ${t.pr} ${t.ref}${found.pr.number} closed before this preview was made (a reused or long-lived branch)`;
       } else {
         pr = found.pr;
         prNumber = pr.number;
@@ -155,14 +201,18 @@ export async function classify(resource: PreviewResource, ctx: ClassifyContext):
   const verdict: Verdict = { ...base, reasons, orphan: reasons.length > 0, pr, prNumber: pr?.number ?? prNumber, ...(unverified ? { unverified } : {}) };
   if (!verdict.orphan) return unverified ? { ...verdict, note: `${TERMS[ctx.github?.platform ?? 'github'].pr} state unverified (no repo access with this token); kept` } : verdict;
 
+  const t = TERMS[ctx.github?.platform ?? 'github'];
+  // Default deny for unmapped resources: no PR (none found, or a branch with no PR of its own)
+  // is deleted only with reap_unmapped: true, whatever its age.
+  if (reasons.includes('no-pr-mapping') && !settings.reapUnmapped) {
+    const why = reusedNote ?? (branchMiss ? `no ${t.pr} found for the branch` : 'unmapped');
+    return { ...verdict, action: 'keep', note: `${why}; a resource with no ${t.pr} is never deleted unless reap_unmapped: true` };
+  }
   const prRule = reasons.some((r) => r === 'pr-merged' || r === 'pr-closed' || r === 'pr-missing');
-  if (!prRule && reasons.includes('ttl-expired') && hasMapping && !prSettled && !settings.reapOpen && !(branchMiss && settings.reapUnmapped)) {
-    const t = TERMS[ctx.github?.platform ?? 'github'];
-    const note = pr?.state === 'open' ? `${t.pr} ${t.ref}${pr.number} is open` : branchMiss ? `no ${t.pr} found for the branch` : `${t.pr} state unknown (no ${t.label} access)`;
+  if (!prRule && reasons.includes('ttl-expired') && hasMapping && !branchMiss && !prSettled && !settings.reapOpen) {
+    const note = pr?.state === 'open' ? `${t.pr} ${t.ref}${pr.number} is open` : `${t.pr} state unknown (no ${t.label} access)`;
     return { ...verdict, action: 'keep', note: `${note}; TTL does not delete open-${t.pr} previews (set reap_open: true)` };
   }
-  const deletable = reasons.some((r) => r !== 'no-pr-mapping') || settings.reapUnmapped;
-  if (!deletable) return { ...verdict, action: 'keep', note: 'unmapped; set reap_unmapped: true to delete' };
   if (!ctx.provider.supportsDelete) return { ...verdict, action: 'report-only', note: 'provider has no delete API' };
   return { ...verdict, action: 'delete' };
 }

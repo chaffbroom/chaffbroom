@@ -23,6 +23,8 @@ export interface RequestOptions {
   method?: string;
   headers?: Record<string, string>;
   body?: unknown;
+  /** 'error' refuses a redirect, so a token header never follows one to another host. */
+  redirect?: 'follow' | 'error' | 'manual';
 }
 
 export async function requestJson<T>(fetchFn: FetchLike, url: string, opts: RequestOptions = {}): Promise<T> {
@@ -37,7 +39,7 @@ export async function requestJson<T>(fetchFn: FetchLike, url: string, opts: Requ
     headers['content-type'] = 'application/json';
     body = JSON.stringify(opts.body);
   }
-  const res = await fetchFn(url, { method, headers, body });
+  const res = await fetchFn(url, { method, headers, body, ...(opts.redirect ? { redirect: opts.redirect } : {}) });
   const text = await res.text();
   if (!res.ok) throw new HttpError(res.status, url, method, text);
   if (!text) return undefined as T;

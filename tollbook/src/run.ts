@@ -1,41 +1,52 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { BRAND } from './brand.js';
 import { ConfigError, loadConfig } from './config.js';
-import { githubRepo } from './git.js';
+import { apiFor, checkPath, gitlabApi, originRepo, PLATFORMS, repoFromEnv, type Platform, type RepoRef } from './hosts.js';
 import { GitHub } from './github.js';
 import type { FetchLike } from './http.js';
 import { oneLine } from './markdown.js';
 import { addNet, billingByRepo, prCost, upsertStickyComment, weeklyReport } from './ops.js';
 import { loadPriceTable } from './prices.js';
-import { plural, prComment, textSummary, usd, weeklyMarkdown } from './render.js';
+import { changeNumber, ciHost, hostCommentAuthor, hostPrCost, hostWeekly, upsertHostComment } from './platform.js';
+import { plural, prComment, textSummary, usd, weeklyMarkdown, words } from './render.js';
 import { resolveCommentAuthor } from './sticky.js';
 
-export const HELP = `${BRAND.displayName} ${BRAND.version}: what GitHub Actions costs per PR, and where it is wasted.
+export const HELP = `${BRAND.displayName} ${BRAND.version}: what CI costs per pull (merge) request, and where it is wasted.
+GitHub Actions, GitLab CI and Bitbucket Pipelines.
 
 Usage:
-  ${BRAND.product} pr [--pr N] [--comment] [--budget USD]   Cost of one PR (reruns + cancelled included)
-  ${BRAND.product} weekly [--days 7] [--top 5] [--issue]    Repo summary: top workflows, rerun waste
-  ${BRAND.product} billing --org ORG [--year Y --month M]   GitHub's own per-repo Actions spend (billing usage API)
-  ${BRAND.product} prices                                   Show the price table source and date
+  ${BRAND.product} pr [--pr N] [--comment] [--budget USD]   Cost of one PR or MR (reruns + cancelled included); mr is the same
+  ${BRAND.product} weekly [--days 7] [--top 5] [--issue]    Repo summary: top workflows (pipelines), rerun waste
+  ${BRAND.product} billing --org ORG [--year Y --month M]   GitHub's own per-repo Actions spend (billing usage API; GitHub only)
+  ${BRAND.product} prices [--platform P]                    Show the price table source and date
 
 Options:
-  --repo owner/name     Default $GITHUB_REPOSITORY, else the github.com origin of this clone
-  --pr N                Default: PR from $GITHUB_EVENT_PATH
-  --comment             Create or update the sticky PR comment
-  --comment-author L    Login the comment is posted as (default: GET /user, else github-actions[bot]);
-                        only a comment by this login that starts with the marker is updated
+  --platform P          github, gitlab or bitbucket. Default: the CI it runs in, else the origin of this clone
+  --repo PATH           owner/name, group/project or workspace/repo. Default: the CI's own variables
+                        ($GITHUB_REPOSITORY, $CI_PROJECT_PATH, $BITBUCKET_REPO_FULL_NAME), else the origin of this clone
+  --gitlab-url URL      A self-managed GitLab (default $CI_SERVER_URL in GitLab CI, else https://gitlab.com)
+  --pr N | --mr N       Default: the PR from $GITHUB_EVENT_PATH; GitLab $CI_MERGE_REQUEST_IID or the
+                        open MR of the branch; Bitbucket $BITBUCKET_PR_ID or the open PR of the branch
+  --comment             Create or update the sticky PR comment (MR note on GitLab)
+  --comment-author L    Who the comment is posted as (default: GET /user; on GitHub else github-actions[bot];
+                        GitLab: a username, Bitbucket: an account uuid {...}); only a comment by them that
+                        starts with the marker is updated
   --budget USD          Fail (exit 1) when the PR costs more than this (list price)
   --net                 Also estimate the net cost (after included minutes) from the billing usage
                         report; needs an org owner / billing manager token
-  --issue               Open an issue with the weekly summary
+  --issue               Open an issue with the weekly summary (Bitbucket: only when the issue tracker is on)
+  --out FILE            Also write the comment or summary (Markdown) to FILE, e.g. for a CI artifact
   -c, --config <path>   Default ${BRAND.configFile} (optional)
   --prices <path>       Alternative price table JSON
   -f, --format <fmt>    text | markdown | json (default text); with json, errors are JSON too
   -h, --help | -v, --version
 
-Needs GITHUB_TOKEN (actions: read; pull-requests: write for --comment, read for weekly; issues: write for --issue).
+GitHub: GITHUB_TOKEN (actions: read; pull-requests: write for --comment, read for weekly; issues: write for --issue).
+GitLab: GITLAB_TOKEN (read_api; api for --comment and --issue).
+Bitbucket: BITBUCKET_TOKEN, an access token (pipelines and pull requests: read; pull requests:
+write for --comment), or an Atlassian API token with BITBUCKET_EMAIL.
 Docs: ${BRAND.docsUrl}`;
 
 export interface RunIO {
@@ -58,6 +69,22 @@ export interface RunOutcome {
   commentError?: string;
   netUsd?: number;
   issueUrl?: string;
+  /** Why no weekly issue was opened although --issue asked for one (Bitbucket with its tracker off). */
+  issueSkipped?: string;
+  platform?: Platform;
+}
+
+/** The repository and its host: flags, else the CI's variables, else the origin remote. */
+export function resolveRepo(v: { platform?: string; repo?: string; 'gitlab-url'?: string }, env: NodeJS.ProcessEnv, cwd: string): RepoRef | undefined {
+  if (v.platform !== undefined && !(PLATFORMS as readonly string[]).includes(v.platform)) throw new ConfigError(`--platform must be github, gitlab or bitbucket, not "${v.platform}"`);
+  const fromEnv = repoFromEnv(env);
+  const origin = !v.repo && !fromEnv ? originRepo(cwd) : undefined;
+  const platform = (v.platform as Platform | undefined) ?? fromEnv?.platform ?? origin?.platform ?? 'github';
+  const path = v.repo ?? (fromEnv?.platform === platform ? fromEnv.path : origin?.platform === platform ? origin.path : undefined);
+  if (!path) return undefined;
+  const glUrl = v['gitlab-url'] ?? env.GITLAB_URL ?? (env.GITLAB_CI === 'true' ? env.CI_SERVER_URL : undefined);
+  const api = platform === 'gitlab' ? gitlabApi(glUrl) : apiFor(platform);
+  return { platform, path: checkPath(platform, path), api };
 }
 
 function prFromEvent(env: NodeJS.ProcessEnv): number | undefined {
@@ -97,7 +124,11 @@ export async function run(argv: string[], io: RunIO = {}): Promise<RunOutcome> {
       allowPositionals: true,
       options: {
         repo: { type: 'string' },
+        platform: { type: 'string' },
+        'gitlab-url': { type: 'string' },
         pr: { type: 'string' },
+        mr: { type: 'string' },
+        out: { type: 'string' },
         comment: { type: 'boolean' },
         'comment-author': { type: 'string' },
         net: { type: 'boolean' },
@@ -121,19 +152,29 @@ export async function run(argv: string[], io: RunIO = {}): Promise<RunOutcome> {
   const { values: v, positionals } = parsed;
   if (v.help) return out(HELP), { code: 0 };
   if (v.version) return out(BRAND.version), { code: 0 };
-  const command = positionals[0] ?? 'pr';
+  const command = positionals[0] === 'mr' ? 'pr' : (positionals[0] ?? 'pr');
+  if (v.mr !== undefined && v.pr === undefined) v.pr = v.mr;
   const format = v.format ?? 'text';
   if (!['text', 'markdown', 'json'].includes(format)) return fail(2, '--format must be text, markdown or json');
 
   try {
     const cwd = io.cwd ?? process.cwd();
     const config = loadConfig(resolve(cwd, v.config ?? BRAND.configFile));
-    const table = loadPriceTable(v.prices ? resolve(cwd, v.prices) : config.pricesFile ? resolve(cwd, config.pricesFile) : undefined);
+    const ref = command === 'billing' ? undefined : resolveRepo(v, env, cwd);
+    const platform: Platform = ref?.platform ?? (v.platform as Platform | undefined) ?? 'github';
+    const table = loadPriceTable(v.prices ? resolve(cwd, v.prices) : config.pricesFile ? resolve(cwd, config.pricesFile) : undefined, platform);
+    const save = (md: string) => {
+      if (v.out) writeFileSync(resolve(cwd, v.out), md + '\n');
+    };
 
     if (command === 'prices') {
       out(format === 'json' ? JSON.stringify(table, null, 2) : `${table.source}\nretrieved ${table.retrieved}, effective ${table.effective}\n` +
-        Object.entries(table.skus).map(([k, p]) => `  ${k.padEnd(22)} $${p.rate.toFixed(3)}/min  ${p.name}`).join('\n'));
+        Object.entries(table.skus).map(([k, p]) => `  ${k.padEnd(24)} $${p.rate.toFixed(3)}/${table.unit ? table.unit.replace(/s$/, '') : 'min'}  ${p.name}`).join('\n'));
       return { code: 0 };
+    }
+    if (ref && ref.platform !== 'github') {
+      if (command !== 'pr' && command !== 'weekly') return fail(2, `unknown command "${command}" on ${ref.platform} (billing is GitHub only)\n\n${HELP}`);
+      return await runOnHost(command, ref, v, { env, fetchFn, now, config, table, format, out, err, save });
     }
 
     if (command === 'billing') {
@@ -154,9 +195,8 @@ export async function run(argv: string[], io: RunIO = {}): Promise<RunOutcome> {
     }
     if (command !== 'pr' && command !== 'weekly') return fail(2, `unknown command "${command}"\n\n${HELP}`);
 
-    const repoStr = v.repo ?? env.GITHUB_REPOSITORY ?? githubRepo(cwd);
-    const [owner, name] = (repoStr ?? '').split('/');
-    if (!owner || !name) throw new ConfigError('repository unknown: pass --repo owner/name, set GITHUB_REPOSITORY, or run it in a clone whose origin is on github.com');
+    const [owner, name] = (ref?.path ?? '').split('/');
+    if (!owner || !name) throw new ConfigError('repository unknown: pass --repo (and --platform), run it in CI, or in a clone whose origin is on github.com, gitlab.com or bitbucket.org');
     const gh = new GitHub(owner, name, env.GITHUB_TOKEN, fetchFn);
 
     if (command === 'pr') {
@@ -186,6 +226,7 @@ export async function run(argv: string[], io: RunIO = {}): Promise<RunOutcome> {
           err(`warning: could not post the PR comment: ${outcome.commentError}`);
         }
       }
+      save(md);
       if (format === 'json') out(JSON.stringify({ pr: prNumber, ...res.summary, overBudget: res.overBudget, budgetUsd: effectiveBudget }, null, 2));
       else if (format === 'markdown') out(md);
       else out(`PR #${prNumber}: ${textSummary(res.summary)}`);
@@ -211,6 +252,7 @@ export async function run(argv: string[], io: RunIO = {}): Promise<RunOutcome> {
         netUsd: w.totals.net ? w.totals.net.micros / 1e6 : undefined,
         markdown: md,
       };
+      save(md);
       if (v.issue) {
         const issue = await gh.createIssue(`${BRAND.displayName}: week of ${w.since}`, md, [BRAND.weeklyIssueLabel]);
         outcome.issueUrl = issue.html_url;
@@ -230,4 +272,81 @@ export async function run(argv: string[], io: RunIO = {}): Promise<RunOutcome> {
     const msg = oneLine((e as Error).message);
     return e instanceof ConfigError ? fail(2, `config error: ${msg}`, 'config') : fail(1, `error: ${msg}`);
   }
+}
+
+interface HostRunCtx {
+  env: NodeJS.ProcessEnv;
+  fetchFn: FetchLike;
+  now: Date;
+  config: ReturnType<typeof loadConfig>;
+  table: ReturnType<typeof loadPriceTable>;
+  format: string;
+  out: (s: string) => void;
+  err: (s: string) => void;
+  save: (md: string) => void;
+}
+
+/** `pr` (`mr`) and `weekly` on GitLab and Bitbucket: same flags, same outputs, same exit codes. */
+async function runOnHost(command: 'pr' | 'weekly', ref: RepoRef, v: Record<string, string | boolean | undefined>, c: HostRunCtx): Promise<RunOutcome> {
+  const host = ciHost(ref, c.env, c.fetchFn, c.table);
+  const w = words(ref.platform);
+  if (v.net) c.err(`warning: --net reads GitHub's billing report; it does nothing on ${ref.platform}`);
+  if (command === 'pr') {
+    const given = v.pr !== undefined ? Number(v.pr) : undefined;
+    if (given !== undefined && !(Number.isInteger(given) && given > 0)) throw new ConfigError(`--pr must be a ${w.pr} number`);
+    const n = await changeNumber(host, given, c.env);
+    if (!n) throw new ConfigError(`${w.pr} number unknown: pass --pr N (no ${w.pr} for this pipeline)`);
+    const budget = v.budget !== undefined ? Number(v.budget) : undefined;
+    if (budget !== undefined && !(budget >= 0)) throw new ConfigError('--budget must be a number of USD');
+    const res = await hostPrCost(host, n, c.config, c.table, budget, c.now);
+    const effectiveBudget = budget ?? c.config.budgetUsd;
+    const outcome: RunOutcome = {
+      code: 0,
+      platform: ref.platform,
+      costUsd: res.summary.totalMicros / 1e6,
+      wasteUsd: (res.summary.byBucket.rerun.micros + res.summary.byBucket.cancelled.micros) / 1e6,
+      overBudget: res.overBudget,
+      markdown: res.markdown,
+    };
+    if (v.comment) {
+      try {
+        const author = await hostCommentAuthor(host, typeof v['comment-author'] === 'string' ? v['comment-author'] : undefined);
+        outcome.commentId = (await upsertHostComment(host, n, res.markdown, author)).id;
+      } catch (e) {
+        outcome.commentError = oneLine((e as Error).message).slice(0, 300);
+        c.err(`warning: could not post the ${w.pr} comment: ${outcome.commentError}`);
+      }
+    }
+    c.save(res.markdown);
+    if (c.format === 'json') c.out(JSON.stringify({ platform: ref.platform, pr: n, ...res.summary, overBudget: res.overBudget, budgetUsd: effectiveBudget }, null, 2));
+    else if (c.format === 'markdown') c.out(res.markdown);
+    else c.out(`${w.pr} ${w.ref}${n}: ${textSummary(res.summary)}`);
+    if (res.overBudget) {
+      c.err(`${w.pr} ${w.ref}${n} CI cost ${usd(res.summary.totalMicros)} is over the $${effectiveBudget!.toFixed(2)} budget`);
+      outcome.code = 1;
+    }
+    return outcome;
+  }
+  const days = Number(v.days ?? c.config.weekly.days);
+  const top = Number(v.top ?? c.config.weekly.top);
+  const { w: week, markdown } = await hostWeekly(host, c.config, c.table, { days, now: c.now, top });
+  const outcome: RunOutcome = { code: 0, platform: ref.platform, costUsd: week.totals.totalMicros / 1e6, wasteUsd: week.totals.byBucket.rerun.micros / 1e6, markdown };
+  if (v.issue) {
+    const issue = await host.createIssue(`${BRAND.displayName}: week of ${week.since}`, markdown, BRAND.weeklyIssueLabel);
+    if ('url' in issue) outcome.issueUrl = issue.url;
+    else {
+      outcome.issueSkipped = issue.skipped;
+      c.err(`note: ${issue.skipped}; the summary is in this log${v.out ? ` and in ${String(v.out)}` : ''}`);
+    }
+  }
+  c.save(markdown);
+  if (c.format === 'json') c.out(JSON.stringify({ platform: ref.platform, ...week, workflows: week.workflows.slice(0, top) }, null, 2));
+  else if (c.format === 'markdown') c.out(markdown);
+  else {
+    c.out(`${week.since}..${week.until}: ${textSummary(week.totals).split('\n')[0]}`);
+    week.workflows.slice(0, top).forEach((x, i) => c.out(`  ${i + 1}. ${usd(x.micros).padStart(8)}  ${oneLine(x.workflow)} (${plural(x.runs, 'run')}, retried-job waste ${usd(x.rerunMicros)})`));
+    week.prs.slice(0, top).forEach((p) => c.out(`  ${w.pr} ${w.ref}${p.number}: ${usd(p.micros)} over ${plural(p.runs, 'run')}`));
+    for (const warn of week.totals.warnings) c.out(`warning: ${oneLine(warn)}`);
+  }
+  return outcome;
 }

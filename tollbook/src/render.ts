@@ -1,6 +1,7 @@
 import { BRAND } from './brand.js';
 import type { CostSummary, WeeklySummary } from './cost.js';
 import { mdCode, mdText, oneLine } from './markdown.js';
+import type { Platform } from './hosts.js';
 import type { PriceTable } from './prices.js';
 
 export function usd(micros: number): string {
@@ -26,7 +27,38 @@ export function bytes(n: number): string {
 // / mdCode from markdown.ts, so no input can inject HTML, Markdown, @mentions or a forged marker.
 const cell = (s: string) => mdText(s, 200);
 
+/** Minutes as the platforms count them: whole on GitHub, to one decimal on GitLab and Bitbucket. */
+export function minutes(n: number): string {
+  return Number.isInteger(n) ? String(n) : n.toFixed(1);
+}
+
+/**
+ * The marker that starts the sticky comment. GitLab hides HTML comments like GitHub; Bitbucket
+ * shows them as text, so there it is an empty Markdown link reference, which renders as nothing.
+ */
+export function stickyMarker(platform: Platform = 'github'): string {
+  if (platform !== 'bitbucket') return BRAND.commentMarker;
+  const id = /<!--\s*(.*?)\s*-->/.exec(BRAND.commentMarker)?.[1] ?? 'tollbook';
+  return `[//]: # (${id})`;
+}
+
+/** What a platform calls its runs and changes. */
+export function words(platform: Platform = 'github') {
+  return platform === 'gitlab'
+    ? { pr: 'MR', prs: 'MRs', ref: '!', run: 'pipeline', workflow: 'Pipeline', workflows: 'pipelines' }
+    : platform === 'bitbucket'
+      ? { pr: 'PR', prs: 'PRs', ref: '#', run: 'pipeline', workflow: 'Pipeline', workflows: 'pipelines' }
+      : { pr: 'PR', prs: 'PRs', ref: '#', run: 'workflow run', workflow: 'Workflow', workflows: 'workflows' };
+}
+
+/** "12.5 compute minutes + 3 min on your own runners", for GitLab and Bitbucket. */
+function platformMinutes(s: CostSummary, t: PriceTable): string {
+  const own = s.ownMinutes > 0 ? ` + ${minutes(s.ownMinutes)} min on your own runners` : '';
+  return `${minutes(s.hostedMinutes)} ${t.unit ?? 'minutes'}${own}`;
+}
+
 export function priceFootnote(t: PriceTable): string {
+  if (t.footnote) return `${t.footnote} Table retrieved ${t.retrieved}.`;
   return (
     `List prices effective ${t.effective} (source: ${t.source}, retrieved ${t.retrieved}). ` +
     `Per job, rounded up to the minute. Self-hosted runners counted at $${t.selfHosted.rate.toFixed(3)}/min. ` +
@@ -41,6 +73,7 @@ export interface PrCommentOptions {
   topJobs?: number;
   /** When the numbers were taken (shown with the budget line: later runs are not in them). */
   checkedAt?: Date;
+  platform?: Platform;
 }
 
 function netLine(s: CostSummary): string[] {
@@ -54,14 +87,18 @@ function netLine(s: CostSummary): string[] {
 export function prComment(s: CostSummary, o: PrCommentOptions): string {
   const waste = s.byBucket.rerun.micros + s.byBucket.cancelled.micros;
   const over = o.budgetUsd !== undefined && s.totalMicros > Math.round(o.budgetUsd * 1_000_000);
+  const w = words(o.platform);
+  const github = (o.platform ?? 'github') === 'github';
   const lines = [
-    BRAND.commentMarker,
-    `### ${BRAND.displayName}: ${usd(s.totalMicros)} for this PR`,
+    stickyMarker(o.platform),
+    `### ${BRAND.displayName}: ${usd(s.totalMicros)} for this ${w.pr}`,
     ...netLine(s),
     '',
-    `${plural(s.runs, 'workflow run')} · ${s.minutes} billable minutes · ${s.rerunRuns} rerun${s.rerunRuns === 1 ? '' : 's'} · ${s.cancelledRuns} cancelled`,
+    github
+      ? `${plural(s.runs, 'workflow run')} · ${s.minutes} billable minutes · ${s.rerunRuns} rerun${s.rerunRuns === 1 ? '' : 's'} · ${s.cancelledRuns} cancelled`
+      : `${plural(s.runs, w.run)} · ${platformMinutes(s, o.table)} · ${plural(s.byBucket.rerun.jobs, github ? 'rerun' : 'retried job')} · ${s.cancelledRuns} cancelled`,
     '',
-    `**Waste:** ${usd(waste)} (reruns ${usd(s.byBucket.rerun.micros)} / ${s.byBucket.rerun.minutes} min, cancelled ${usd(s.byBucket.cancelled.micros)} / ${s.byBucket.cancelled.minutes} min)` +
+    `**Waste:** ${usd(waste)} (${github ? 'reruns' : 'retried jobs'} ${usd(s.byBucket.rerun.micros)} / ${minutes(s.byBucket.rerun.minutes)} min, cancelled ${usd(s.byBucket.cancelled.micros)} / ${minutes(s.byBucket.cancelled.minutes)} min)` +
       (s.byBucket.failed.micros ? ` · failed runs ${usd(s.byBucket.failed.micros)}` : ''),
   ];
   if (o.budgetUsd !== undefined) {
@@ -73,9 +110,9 @@ export function prComment(s: CostSummary, o: PrCommentOptions): string {
   }
   const top = s.jobs.filter((j) => j.minutes > 0).slice(0, o.topJobs ?? 15);
   if (top.length) {
-    lines.push('', '| Workflow / job | Runner | Executions | Minutes | Cost | Waste |', '| --- | --- | ---: | ---: | ---: | ---: |');
+    lines.push('', `| ${w.workflow} / ${github ? 'job' : o.platform === 'bitbucket' ? 'step' : 'job'} | Runner | Executions | Minutes | Cost | Waste |`, '| --- | --- | ---: | ---: | ---: | ---: |');
     for (const j of top) {
-      lines.push(`| ${cell(j.workflow)} / ${cell(j.job)} | ${cell(j.runner)} | ${j.executions} | ${j.minutes} | ${usd(j.micros)} | ${j.wasteMicros ? usd(j.wasteMicros) : '-'} |`);
+      lines.push(`| ${cell(j.workflow)} / ${cell(j.job)} | ${cell(j.runner)} | ${j.executions} | ${minutes(j.minutes)} | ${usd(j.micros)} | ${j.wasteMicros ? usd(j.wasteMicros) : '-'} |`);
     }
     const rest = s.jobs.filter((j) => j.minutes > 0).length - top.length;
     if (rest > 0) lines.push('', `_${rest} more jobs not shown._`);
@@ -93,32 +130,34 @@ export function prComment(s: CostSummary, o: PrCommentOptions): string {
   return lines.join('\n');
 }
 
-export function weeklyMarkdown(w: WeeklySummary, table: PriceTable, top = 5): string {
+export function weeklyMarkdown(w: WeeklySummary, table: PriceTable, top = 5, platform: Platform = 'github'): string {
   const t = w.totals;
+  const v = words(platform);
+  const github = platform === 'github';
   const lines = [
     `### ${BRAND.displayName}: weekly summary ${w.since} to ${w.until}`,
     '',
-    `**${usd(t.totalMicros)}** across ${plural(t.runs, 'run')}, ${t.minutes} billable minutes.`,
+    github ? `**${usd(t.totalMicros)}** across ${plural(t.runs, 'run')}, ${t.minutes} billable minutes.` : `**${usd(t.totalMicros)}** across ${plural(t.runs, v.run)}, ${platformMinutes(t, table)}.`,
     ...netLine(t),
     '',
-    `**Rerun waste: ${usd(t.byBucket.rerun.micros)}** (${t.byBucket.rerun.minutes} min) · cancelled: ${usd(t.byBucket.cancelled.micros)} (${t.byBucket.cancelled.minutes} min) · failed: ${usd(t.byBucket.failed.micros)}`,
+    `**${github ? 'Rerun' : 'Retried-job'} waste: ${usd(t.byBucket.rerun.micros)}** (${minutes(t.byBucket.rerun.minutes)} min) · cancelled: ${usd(t.byBucket.cancelled.micros)} (${minutes(t.byBucket.cancelled.minutes)} min) · failed: ${usd(t.byBucket.failed.micros)}`,
     '',
-    `#### Top ${top} most expensive workflows`,
+    `#### Top ${top} most expensive ${v.workflows}`,
     '',
-    '| # | Workflow | Runs | Minutes | Cost | Rerun waste | Cancelled |',
+    `| # | ${v.workflow} | Runs | Minutes | Cost | ${github ? 'Rerun' : 'Retried'} waste | Cancelled |`,
     '| ---: | --- | ---: | ---: | ---: | ---: | ---: |',
   ];
   w.workflows.slice(0, top).forEach((x, i) => {
-    lines.push(`| ${i + 1} | ${cell(x.workflow)} | ${x.runs} | ${x.minutes} | ${usd(x.micros)} | ${usd(x.rerunMicros)} | ${usd(x.cancelledMicros)} |`);
+    lines.push(`| ${i + 1} | ${cell(x.workflow)} | ${x.runs} | ${minutes(x.minutes)} | ${usd(x.micros)} | ${usd(x.rerunMicros)} | ${usd(x.cancelledMicros)} |`);
   });
   if (!w.workflows.length) lines.push('| - | no runs | 0 | 0 | $0.00 | $0.00 | $0.00 |');
   if (w.prs.length) {
-    lines.push('', `#### Most expensive PRs`, '');
-    for (const p of w.prs.slice(0, top)) lines.push(`- #${p.number}: ${usd(p.micros)} over ${p.runs} run${p.runs === 1 ? '' : 's'}`);
+    lines.push('', `#### Most expensive ${v.prs}`, '');
+    for (const p of w.prs.slice(0, top)) lines.push(`- ${v.ref}${p.number}: ${usd(p.micros)} over ${p.runs} run${p.runs === 1 ? '' : 's'}`);
   }
   if (t.bySku.length) {
     lines.push('', '#### By runner', '');
-    for (const s of t.bySku) lines.push(`- ${cell(s.sku)}: ${s.minutes} min, ${usd(s.micros)}`);
+    for (const s of t.bySku) lines.push(`- ${cell(s.sku)}: ${minutes(s.minutes)} min, ${usd(s.micros)}`);
   }
   for (const warn of t.warnings) lines.push('', `> ${mdText(warn, 1000)}`);
   lines.push('', `<sub>${mdText(priceFootnote(table), 1000)}</sub>`);
@@ -132,13 +171,13 @@ export function plural(n: number, word: string): string {
 
 export function textSummary(s: CostSummary): string {
   const lines = [
-    `total ${usd(s.totalMicros)} · ${s.minutes} min · ${plural(s.runs, 'run')} · rerun waste ${usd(s.byBucket.rerun.micros)} · cancelled ${usd(s.byBucket.cancelled.micros)}` +
+    `total ${usd(s.totalMicros)} · ${minutes(s.minutes)} min · ${plural(s.runs, 'run')} · rerun waste ${usd(s.byBucket.rerun.micros)} · cancelled ${usd(s.byBucket.cancelled.micros)}` +
       (s.byBucket.failed.micros ? ` · failed runs ${usd(s.byBucket.failed.micros)}` : '') +
       (s.net ? ` · ≈ net ${usd(s.net.micros)} (${(s.net.factor * 100).toFixed(0)}% of list, ${s.net.month})` : ''),
   ];
   // Log lines: oneLine() so a hostile workflow/job name cannot start a line with a ::command::.
   for (const j of s.jobs.filter((x) => x.minutes > 0)) {
-    lines.push(`  ${usd(j.micros).padStart(8)}  ${String(j.minutes).padStart(5)} min  ${oneLine(j.workflow)} / ${oneLine(j.job)}  [${oneLine(j.runner)}]`);
+    lines.push(`  ${usd(j.micros).padStart(8)}  ${minutes(j.minutes).padStart(5)} min  ${oneLine(j.workflow)} / ${oneLine(j.job)}  [${oneLine(j.runner)}]`);
   }
   for (const w of s.warnings) lines.push(`warning: ${oneLine(w)}`);
   return lines.join('\n');

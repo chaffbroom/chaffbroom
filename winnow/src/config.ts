@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { parse } from 'yaml';
 import { parseDuration } from './duration.js';
+import { apiFor, checkPath, gitlabApi, repoFromEnv, type RepoRef } from './hosts.js';
 import { PROVIDER_IDS, type ProviderId } from './types.js';
 
 /** Default PR-number pattern applied to names/branches: matches "pr-123", "pr123", "pr_123", "pull/123". */
@@ -25,7 +26,10 @@ export interface ProviderSettings {
 }
 
 export interface WinnowConfig {
+  /** The GitHub repository (owner/name), when the repository is on GitHub. Kept for library callers; `host` says the same. */
   repo?: { owner: string; name: string };
+  /** The repository whose pull (merge) requests decide what is an orphan, on GitHub, GitLab or Bitbucket. */
+  host?: RepoRef;
   protect: string[];
   providers: Partial<Record<ProviderId, ProviderSettings>>;
 }
@@ -67,11 +71,24 @@ export function parseConfig(text: string, env: NodeJS.ProcessEnv = process.env):
   if (typeof raw !== 'object' || Array.isArray(raw)) throw new ConfigError('config must be a mapping');
   if (raw.version !== undefined && raw.version !== 1) throw new ConfigError(`unsupported config version ${raw.version}`);
 
-  const repoStr: string | undefined = raw.github?.repo ?? env.GITHUB_REPOSITORY;
+  // The repository: github.repo, gitlab.project or bitbucket.repo in the file (one of them), else
+  // the CI's own variables (GitHub Actions, GitLab CI, Bitbucket Pipelines).
+  const named: RepoRef[] = [];
+  if (raw.github?.repo !== undefined) {
+    const s = String(raw.github.repo);
+    const [owner, name, extra] = s.split('/');
+    if (!owner || !name || extra !== undefined) throw new ConfigError(`github.repo must be "owner/name", got "${s}"`);
+    named.push({ platform: 'github', path: checkPath('github', s), api: apiFor('github') });
+  }
+  if (raw.gitlab?.project !== undefined) {
+    named.push({ platform: 'gitlab', path: checkPath('gitlab', String(raw.gitlab.project)), api: gitlabApi(raw.gitlab.url ? String(raw.gitlab.url) : undefined) });
+  } else if (raw.gitlab?.url !== undefined) throw new ConfigError('gitlab.url needs gitlab.project');
+  if (raw.bitbucket?.repo !== undefined) named.push({ platform: 'bitbucket', path: checkPath('bitbucket', String(raw.bitbucket.repo)), api: apiFor('bitbucket') });
+  if (named.length > 1) throw new ConfigError('name one repository: github.repo, gitlab.project or bitbucket.repo, not more than one');
+  const host = named[0] ?? repoFromEnv(env);
   let repo: WinnowConfig['repo'];
-  if (repoStr) {
-    const [owner, name] = repoStr.split('/');
-    if (!owner || !name) throw new ConfigError(`github.repo must be "owner/name", got "${repoStr}"`);
+  if (host?.platform === 'github') {
+    const [owner, name] = host.path.split('/') as [string, string];
     repo = { owner, name };
   }
 
@@ -104,7 +121,7 @@ export function parseConfig(text: string, env: NodeJS.ProcessEnv = process.env):
   }
 
   const protect = Array.isArray(raw.protect) ? raw.protect.map(String) : [];
-  return { repo, protect, providers };
+  return { repo, host, protect, providers };
 }
 
 export async function loadConfig(path: string, env: NodeJS.ProcessEnv = process.env): Promise<WinnowConfig> {

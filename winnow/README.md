@@ -2,7 +2,9 @@
 
 Finds and deletes orphaned preview environments across Neon, Supabase, Vercel, Fly.io, Railway
 and Cloudflare, based on the state of the pull request each one belongs to and its age.
-Library, CLI and GitHub Action. **Free & source available** under FSL-1.1-ALv2 ([LICENSE](../LICENSE)):
+Library, CLI and GitHub Action; it also runs in GitLab CI and Bitbucket Pipelines, where PR state
+is merge request state (GitLab) or pull request state (Bitbucket): [GitLab](../gitlab/README.md),
+[Bitbucket](../bitbucket/README.md). **Free & source available** under FSL-1.1-ALv2 ([LICENSE](../LICENSE)):
 no key, no plan gate. Use it from your coding agent: [`prompts/winnow.md`](../prompts/winnow.md).
 
 What you pay, to others and not to us: the GitHub Actions minutes of the sweep job (free on
@@ -77,6 +79,7 @@ API endpoints were checked against each provider's public reference on 2026-10-2
 | Railway | GraphQL `environments(projectId, isEphemeral: true)` | GraphQL `environmentDelete(id)` | implemented |
 | Cloudflare Pages | `GET .../pages/projects/{p}/deployments?env=preview` | `DELETE .../deployments/{id}?force=true` | implemented |
 | Cloudflare Workers versions | `GET .../workers/scripts/{s}/versions` | none documented | **report-only stub** |
+| GitLab environments (review apps) | `GET /projects/:id/environments?states=available` + each environment's last deployment | `POST /projects/:id/environments/:id/stop` (runs `on_stop`) | implemented |
 
 Notes:
 
@@ -89,6 +92,13 @@ Notes:
   the `Project-Access-Token` header (`token_kind: project`).
 - **Cloudflare Pages**: `force=true` is needed to delete a preview deployment that still holds a
   branch alias.
+- **GitLab environments** (`gitlab_environments`): environments whose name matches
+  `name_pattern` (default `^review/`), never the production or staging tier, mapped to their MR
+  by the last deployment's ref (`refs/merge-requests/<iid>/head` from an MR pipeline, else the
+  branch). "Delete" is GitLab's stop, which runs the `on_stop` job; the environment record
+  stays. GitLab itself stops an MR pipeline's environments when the MR is merged or closed (seen
+  on gitlab.com); Winnow sweeps the ones it leaves: branch-pipeline review apps of merged or
+  closed MRs, failed stops, and anything past its TTL. Needs `GITLAB_TOKEN` with `api`.
 - **Cloudflare Workers**: Cloudflare documents no API to delete a Worker version or a version
   alias (it keeps the newest 1000 aliases). Versions are listed with their reasons but marked
   `report-only`; `apply` never calls delete. They stay in the report on purpose: it still shows
@@ -103,7 +113,12 @@ See [`examples/.winnow.yml`](examples/.winnow.yml). Every provider block accepts
 `grace_after_close`, `reap_unmapped`, `pr_pattern`, `branch_pattern`, `enabled` and `token_env`;
 `reap_open` and `defaults:` sets them for all providers. Durations: `90m`, `36h`, `7d`, `2w`, `never`.
 
-Tokens come from the environment: `GITHUB_TOKEN`, `NEON_API_KEY`, `SUPABASE_ACCESS_TOKEN`,
+The repository is `github.repo`, or `gitlab.project` (with `gitlab.url` for a self-managed
+server), or `bitbucket.repo`: one of them. Left out, it comes from the CI (`GITHUB_REPOSITORY`;
+`CI_PROJECT_PATH` on `CI_SERVER_URL`; `BITBUCKET_REPO_FULL_NAME`), else the clone's origin.
+
+Tokens come from the environment: `GITHUB_TOKEN` (GitLab: `GITLAB_TOKEN`, `read_api`; Bitbucket:
+`BITBUCKET_TOKEN`, with `BITBUCKET_EMAIL` for an Atlassian API token), `NEON_API_KEY`, `SUPABASE_ACCESS_TOKEN`,
 `VERCEL_TOKEN`, `FLY_API_TOKEN`, `RAILWAY_TOKEN`, `CLOUDFLARE_API_TOKEN`.
 
 ## CLI

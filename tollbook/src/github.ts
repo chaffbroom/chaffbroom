@@ -45,6 +45,12 @@ export interface GhJob {
   runner_id?: number | null;
   runner_name?: string | null;
   runner_group_name?: string | null;
+  /**
+   * GitLab and Bitbucket jobs: the minutes the platform counts (compute or build minutes on its
+   * hosted runners; job minutes on your own), already worked out by the adapter, not rounded.
+   * GitHub jobs leave it out and are billed per job rounded up to the minute.
+   */
+  minutes_override?: number;
 }
 
 export interface GhCache {

@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { BRAND } from './brand.js';
 import { ConfigError, loadConfig } from './config.js';
-import { githubRepo } from './git.js';
+import { apiFor, originRepo } from './hosts.js';
 import type { FetchLike } from './http.js';
 import { oneLine } from './markdown.js';
 import { apply, plan } from './winnow.js';
@@ -18,7 +18,7 @@ Usage:
 Options:
   -c, --config <path>      Config file (default ${BRAND.configFile})
   -f, --format <fmt>       text | markdown | json (default text); with json, errors are JSON too
-      --pr <number>        Only resources mapped to this PR (for the on-close workflow)
+      --pr <number>        Only resources mapped to this PR or MR (for the on-close workflow); --mr is the same
   -p, --provider <id>      Limit to provider(s); repeatable. One of: ${PROVIDER_IDS.join(', ')}
       --show-kept          Also list resources that are kept
       --max-deletes <n>    Stop after n deletions (apply only)
@@ -27,8 +27,12 @@ Options:
       --yes                Required by apply
   -h, --help | -v, --version
 
-Tokens are read from the environment: GITHUB_TOKEN, NEON_API_KEY, SUPABASE_ACCESS_TOKEN,
-VERCEL_TOKEN, FLY_API_TOKEN, RAILWAY_TOKEN, CLOUDFLARE_API_TOKEN (each overridable with token_env).
+The repository is github.repo, gitlab.project or bitbucket.repo in the config, else the CI's own
+variables (GitHub Actions, GitLab CI, Bitbucket Pipelines), else the origin of this clone.
+Tokens are read from the environment: GITHUB_TOKEN, GITLAB_TOKEN, BITBUCKET_TOKEN (with
+BITBUCKET_EMAIL for an Atlassian API token), NEON_API_KEY, SUPABASE_ACCESS_TOKEN,
+VERCEL_TOKEN, FLY_API_TOKEN, RAILWAY_TOKEN, CLOUDFLARE_API_TOKEN, GITLAB_TOKEN for
+gitlab_environments (each overridable with token_env).
 A provider whose token is missing is skipped and reported; the others still run (exit 1).
 Docs: ${BRAND.docsUrl}`;
 
@@ -79,6 +83,7 @@ export async function run(argv: string[], io: RunIO = {}): Promise<RunOutcome> {
         config: { type: 'string', short: 'c' },
         format: { type: 'string', short: 'f' },
         pr: { type: 'string' },
+        mr: { type: 'string' },
         provider: { type: 'string', short: 'p', multiple: true },
         'show-kept': { type: 'boolean' },
         'max-deletes': { type: 'string' },
@@ -113,7 +118,8 @@ export async function run(argv: string[], io: RunIO = {}): Promise<RunOutcome> {
       return fail(2, `unknown provider "${p}"`);
     }
   }
-  const pr = values.pr !== undefined ? Number(values.pr) : undefined;
+  const prArg = values.pr ?? values.mr;
+  const pr = prArg !== undefined ? Number(prArg) : undefined;
   if (pr !== undefined && !Number.isInteger(pr)) {
     return fail(2, '--pr must be a number');
   }
@@ -122,10 +128,17 @@ export async function run(argv: string[], io: RunIO = {}): Promise<RunOutcome> {
     const env = io.env ?? process.env;
     const cwd = io.cwd ?? process.cwd();
     const config = await loadConfig(resolve(cwd, values.config ?? BRAND.configFile), env);
-    // No github.repo and no GITHUB_REPOSITORY: the github.com origin of this clone.
-    if (!config.repo) {
-      const [owner, name] = (githubRepo(cwd) ?? '').split('/');
-      if (owner && name) config.repo = { owner, name };
+    // No repository in the file or the CI's variables: the origin of this clone, on github.com,
+    // gitlab.com or bitbucket.org.
+    if (!config.host && !config.repo) {
+      const origin = originRepo(cwd);
+      if (origin) {
+        config.host = { ...origin, api: apiFor(origin.platform) };
+        if (origin.platform === 'github') {
+          const [owner, name] = origin.path.split('/') as [string, string];
+          config.repo = { owner, name };
+        }
+      }
     }
     const reapOpen = values['reap-open'] ? true : undefined;
     const p = await plan({ config, env, fetch: io.fetch, now: io.now, pr, providers, reapOpen });

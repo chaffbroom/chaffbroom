@@ -5,7 +5,7 @@ import { dirname, join, normalize } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const ROOT = join(import.meta.dirname, '..');
-const PUBLIC = /^(AGENTS\.md|README\.md|LICENSES\.md|RELEASING\.md|prompts\/|winnow\/|tollbook\/|cli\/|\.github\/)/;
+const PUBLIC = /^(AGENTS\.md|README\.md|LICENSES\.md|RELEASING\.md|prompts\/|winnow\/|tollbook\/|cli\/|gitlab\/|bitbucket\/|\.github\/)/;
 const tracked = execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' }).split('\n').filter(Boolean);
 const DOCS = tracked.filter((f) => PUBLIC.test(f) && /\.(md|ya?ml|txt)$/.test(f) && !f.includes('/dist/'));
 const MANIFESTS = ['package.json', 'winnow/package.json', 'tollbook/package.json', 'cli/package.json', 'winnow/action.yml', 'tollbook/action.yml', 'brand.json'];

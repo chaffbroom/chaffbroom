@@ -6,6 +6,7 @@ export const PROVIDER_IDS = [
   'railway',
   'cloudflare_pages',
   'cloudflare_workers',
+  'gitlab_environments',
 ] as const;
 export type ProviderId = (typeof PROVIDER_IDS)[number];
 
@@ -71,4 +72,19 @@ export interface ApplyResult {
   verdict: Verdict;
   deleted: boolean;
   error?: string;
+}
+
+/**
+ * The pull (merge) request lookups Winnow needs, the same on every host (hosts.ts, github.ts,
+ * gitlab.ts, bitbucket.ts). Fail closed: `repoAccess()` is true only when the repository itself
+ * answered 200 with this token; `getPull` returns null only on a 404 for that number; every
+ * other failure throws.
+ */
+export interface PrSource {
+  readonly platform: 'github' | 'gitlab' | 'bitbucket';
+  readonly path: string;
+  repoAccess(): Promise<boolean>;
+  getPull(number: number): Promise<PrInfo | null>;
+  /** Most recently updated PR (any state) from `branch`, an open one preferred; null when none found (not proof). */
+  findByBranch(branch: string, headOwner?: string): Promise<PrInfo | null>;
 }

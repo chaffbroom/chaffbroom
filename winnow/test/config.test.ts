@@ -9,7 +9,7 @@ describe('parseConfig', () => {
     expect(cfg.repo).toEqual({ owner: 'your-org', name: 'your-repo' });
     expect(cfg.protect).toEqual(['main', 'staging']);
     expect(Object.keys(cfg.providers).sort()).toEqual(
-      ['cloudflare_pages', 'cloudflare_workers', 'fly', 'neon', 'railway', 'supabase', 'vercel'].sort(),
+      ['cloudflare_pages', 'cloudflare_workers', 'fly', 'gitlab_environments', 'neon', 'railway', 'supabase', 'vercel'].sort(),
     );
     expect(cfg.providers.neon!.ttlMs).toBe(3 * 86_400_000);
     expect(cfg.providers.supabase!.ttlMs).toBe(7 * 86_400_000); // inherited default

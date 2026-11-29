@@ -3,6 +3,7 @@ import type { FetchLike } from '../http.js';
 import type { Provider, ProviderId } from '../types.js';
 import { createCloudflarePages, createCloudflareWorkers } from './cloudflare.js';
 import { createFly } from './fly.js';
+import { createGitLabEnvironments } from './gitlab.js';
 import { createNeon } from './neon.js';
 import { createRailway } from './railway.js';
 import { createSupabase } from './supabase.js';
@@ -16,6 +17,7 @@ const FACTORIES = {
   railway: createRailway,
   cloudflare_pages: createCloudflarePages,
   cloudflare_workers: createCloudflareWorkers,
+  gitlab_environments: createGitLabEnvironments,
 } satisfies Record<ProviderId, unknown>;
 
 export interface ProviderSetupError {
@@ -41,7 +43,7 @@ export function createProviders(
     const factory = FACTORIES[id];
     if (!factory) throw new ConfigError(`no provider "${id}"`);
     try {
-      out.push(factory(settings, env, fetchFn));
+      out.push(factory(settings, env, fetchFn, config));
     } catch (e) {
       if (!(e instanceof MissingTokenError)) throw e;
       errors.push({ provider: id, error: e.message });
@@ -50,4 +52,4 @@ export function createProviders(
   return { providers: out, errors };
 }
 
-export { createCloudflarePages, createCloudflareWorkers, createFly, createNeon, createRailway, createSupabase, createVercel };
+export { createCloudflarePages, createCloudflareWorkers, createFly, createGitLabEnvironments, createNeon, createRailway, createSupabase, createVercel };

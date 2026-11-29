@@ -1,9 +1,12 @@
 import { classify } from './classify.js';
 import type { WinnowConfig } from './config.js';
+import { BitbucketPrs } from './bitbucket.js';
 import { GitHubPrs } from './github.js';
+import { GitLabMrs } from './gitlab.js';
+import { apiFor, TERMS, type Platform, type RepoRef } from './hosts.js';
 import type { FetchLike } from './http.js';
 import { createProviders } from './providers/index.js';
-import type { ApplyResult, Provider, ProviderId, Verdict } from './types.js';
+import type { ApplyResult, PrSource, Provider, ProviderId, Verdict } from './types.js';
 
 export interface PlanOptions {
   config: WinnowConfig;
@@ -31,6 +34,16 @@ export interface Plan {
   /** Run-level notes, e.g. GitHub repo access not verified so PR-based rules were not applied. */
   notes: string[];
   providers: Provider[];
+  /** The host whose pull (merge) requests were read; GitHub when none was named. */
+  platform: Platform;
+}
+
+/** The pull (merge) request lookups for a repository on its host. */
+export function prSource(host: RepoRef, env: NodeJS.ProcessEnv, fetchFn: FetchLike): PrSource {
+  if (host.platform === 'gitlab') return new GitLabMrs(host.path, env, fetchFn, host.api);
+  if (host.platform === 'bitbucket') return new BitbucketPrs(host.path, env, fetchFn, host.api);
+  const [owner, name] = host.path.split('/') as [string, string];
+  return new GitHubPrs(owner, name, env.GITHUB_TOKEN, fetchFn, host.api);
 }
 
 export async function plan(opts: PlanOptions): Promise<Plan> {
@@ -42,7 +55,8 @@ export async function plan(opts: PlanOptions): Promise<Plan> {
     : createProviders(opts.config, env, fetchFn, opts.providers);
   const providers = created.providers;
   const repo = opts.config.repo;
-  const github = repo ? new GitHubPrs(repo.owner, repo.name, env.GITHUB_TOKEN, fetchFn) : null;
+  const host: RepoRef | undefined = opts.config.host ?? (repo ? { platform: 'github', path: `${repo.owner}/${repo.name}`, api: apiFor('github') } : undefined);
+  const github = host ? prSource(host, env, fetchFn) : null;
 
   const verdicts: Verdict[] = [];
   const errors: ProviderError[] = [...created.errors];
@@ -64,12 +78,14 @@ export async function plan(opts: PlanOptions): Promise<Plan> {
     }
   }
   const notes: string[] = [];
-  if (github && verdicts.some((v) => v.unverified)) {
+  if (github && host && verdicts.some((v) => v.unverified)) {
+    const t = TERMS[host.platform];
+    const probe = host.platform === 'github' ? 'GET /repos/{owner}/{repo}' : host.platform === 'gitlab' ? 'GET /projects/:id' : 'GET /repositories/{workspace}/{repo}';
     notes.push(
-      `GitHub repo access to ${repo!.owner}/${repo!.name} could not be verified with this token (GET /repos/{owner}/{repo} did not return 200): PR state is unverified, so no preview was classified pr-merged, pr-closed or pr-missing and those previews are kept.`,
+      `${t.label} repo access to ${host.path} could not be verified with this token (${probe} did not return 200): ${t.pr} state is unverified, so no preview was classified pr-merged, pr-closed or pr-missing and those previews are kept.`,
     );
   }
-  return { generatedAt: now, verdicts, errors, notes, providers };
+  return { generatedAt: now, verdicts, errors, notes, providers, platform: host?.platform ?? 'github' };
 }
 
 export interface ApplyOptions {

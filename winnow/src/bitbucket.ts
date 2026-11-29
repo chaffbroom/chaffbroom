@@ -1,0 +1,98 @@
+import { HttpError, qs, requestJson, type FetchLike } from './http.js';
+import { authHeaders } from './hosts.js';
+import type { PrInfo, PrSource } from './types.js';
+
+interface BbPull {
+  id: number;
+  state: 'OPEN' | 'MERGED' | 'DECLINED' | 'SUPERSEDED';
+  title?: string;
+  updated_on?: string;
+  source?: { branch?: { name?: string }; repository?: { full_name?: string } | null };
+}
+
+/**
+ * Bitbucket pull request state as PrInfo. MERGED is merged; DECLINED and SUPERSEDED are closed.
+ * Bitbucket records no close time, so `closedAt` is the PR's `updated_on`: for a closed PR it is
+ * the close or a later change (a comment), never earlier, so `grace_after_close` is kept or longer.
+ */
+export function bbInfo(p: BbPull): PrInfo {
+  const open = p.state === 'OPEN';
+  return {
+    number: p.id,
+    state: open ? 'open' : 'closed',
+    merged: p.state === 'MERGED',
+    closedAt: !open && p.updated_on ? new Date(p.updated_on) : null,
+    headRef: p.source?.branch?.name,
+    title: p.title,
+  };
+}
+
+const ALL_STATES = ['OPEN', 'MERGED', 'DECLINED', 'SUPERSEDED'];
+
+/** Pull request lookups on Bitbucket Cloud (`BITBUCKET_TOKEN`, with `BITBUCKET_EMAIL` for an Atlassian API token). */
+export class BitbucketPrs implements PrSource {
+  readonly platform = 'bitbucket' as const;
+  private byNumber = new Map<number, Promise<PrInfo | null>>();
+  private byBranch = new Map<string, Promise<PrInfo | null>>();
+  private access: Promise<boolean> | null = null;
+  private readonly headers: Record<string, string>;
+  private readonly repo: string;
+
+  constructor(
+    readonly path: string,
+    env: NodeJS.ProcessEnv,
+    private readonly fetchFn: FetchLike,
+    api: string,
+  ) {
+    this.headers = authHeaders('bitbucket', env);
+    const [ws, name] = path.split('/');
+    this.repo = `${api}/repositories/${encodeURIComponent(ws ?? '')}/${encodeURIComponent(name ?? '')}`;
+  }
+
+  private get<T>(url: string) {
+    return requestJson<T>(this.fetchFn, url, { headers: this.headers, redirect: 'error' });
+  }
+
+  repoAccess(): Promise<boolean> {
+    this.access ??= this.get<unknown>(this.repo).then(
+      () => true,
+      () => false,
+    );
+    return this.access;
+  }
+
+  getPull(id: number): Promise<PrInfo | null> {
+    let p = this.byNumber.get(id);
+    if (!p) {
+      p = this.get<BbPull>(`${this.repo}/pullrequests/${id}`).then(bbInfo, (e) => {
+        if (e instanceof HttpError && e.status === 404) return null;
+        throw e;
+      });
+      this.byNumber.set(id, p);
+    }
+    return p;
+  }
+
+  /**
+   * PRs whose source branch is `branch` IN THIS REPOSITORY, open preferred. A fork's PR from a
+   * branch of the same name (merged or declined) must never decide this repository's preview: the
+   * query asks for this repository as the source, and the answer is checked again; a record
+   * without a source branch or repository never counts.
+   */
+  findByBranch(branch: string): Promise<PrInfo | null> {
+    let p = this.byBranch.get(branch);
+    if (!p) {
+      // BBQL: the branch and the repository go in as JSON strings, so quotes and backslashes stay data.
+      const q = `source.branch.name = ${JSON.stringify(branch)} AND source.repository.full_name = ${JSON.stringify(this.path)}`;
+      const states = ALL_STATES.map((s) => `&state=${s}`).join('');
+      const url = `${this.repo}/pullrequests${qs({ q, sort: '-updated_on', pagelen: 20 })}${states}`;
+      p = this.get<{ values?: BbPull[] }>(url).then((res) => {
+        const list = (res?.values ?? []).filter((x) => x.source?.branch?.name === branch && x.source.repository?.full_name?.toLowerCase() === this.path.toLowerCase());
+        const pick = list.find((x) => x.state === 'OPEN') ?? list[0];
+        return pick ? bbInfo(pick) : null;
+      });
+      this.byBranch.set(branch, p);
+    }
+    return p;
+  }
+}

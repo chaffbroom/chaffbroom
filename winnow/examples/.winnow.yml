@@ -2,6 +2,9 @@
 version: 1
 github:
   repo: your-org/your-repo        # defaults to $GITHUB_REPOSITORY in Actions
+# On GitLab, instead:   gitlab: { project: your-group/your-project }   (url: for a self-managed server;
+#                       defaults to $CI_PROJECT_PATH on $CI_SERVER_URL in GitLab CI)
+# On Bitbucket:         bitbucket: { repo: your-workspace/your-repo }  (defaults to $BITBUCKET_REPO_FULL_NAME)
 
 defaults:
   ttl: 7d                         # delete previews older than this ("never" to disable) -- but see reap_open
@@ -47,3 +50,7 @@ providers:
     account_id: your-account-id
     script_name: your-worker
     ttl: 30d
+
+  gitlab_environments:                  # GitLab review apps: "delete" stops the environment (runs its on_stop job)
+    project: your-group/your-project    # defaults to gitlab.project
+    name_pattern: '^review/'            # only these; production and staging tiers are never touched

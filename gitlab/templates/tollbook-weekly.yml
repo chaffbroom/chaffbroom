@@ -1,0 +1,42 @@
+# Chaffbroom Tollbook weekly summary for GitLab CI: the most expensive pipelines and the
+# retried-job waste of the last days, in the job log, as an artifact and as an issue.
+# Runs in scheduled pipelines whose schedule description contains "tollbook", and from
+# Build > Pipelines > Run pipeline. Needs a masked CI/CD variable GITLAB_TOKEN (api scope;
+# read_api without the issue).
+spec:
+  inputs:
+    stage:
+      default: test
+      description: The stage of the job (one your pipeline has).
+    days:
+      default: "7"
+    top:
+      default: "5"
+    issue:
+      type: boolean
+      default: true
+      description: Also open an issue labelled tollbook.
+    image:
+      default: node:22-alpine
+    command:
+      default: "npx --yes chaffbroom@0.4.1"
+---
+chaffbroom-tollbook-weekly:
+  stage: $[[ inputs.stage ]]
+  image: $[[ inputs.image ]]
+  variables:
+    GIT_DEPTH: "1"
+    TOLLBOOK_ISSUE: "$[[ inputs.issue ]]"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /tollbook/i
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: manual
+      allow_failure: true
+  script:
+    - set -- weekly --days "$[[ inputs.days ]]" --top "$[[ inputs.top ]]" --out tollbook-weekly.md
+    - if [ "$TOLLBOOK_ISSUE" = "true" ]; then set -- "$@" --issue; fi
+    - $[[ inputs.command ]] tollbook "$@"
+  artifacts:
+    when: always
+    expire_in: 90 days
+    paths: [tollbook-weekly.md]

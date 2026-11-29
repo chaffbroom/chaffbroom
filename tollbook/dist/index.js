@@ -7370,7 +7370,7 @@ import { appendFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 
 // src/run.ts
-import { readFileSync as readFileSync3 } from "node:fs";
+import { readFileSync as readFileSync3, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 
@@ -7392,8 +7392,8 @@ var BRAND = {
   sourceActionRef: "chaffbroom/chaffbroom/tollbook@v0",
   /** Default config file name, at the repository root. */
   configFile: ".tollbook.yml",
-  version: "0.3.4",
-  userAgent: "chaffbroom-tollbook/0.3.4 (+https://github.com/chaffbroom/chaffbroom/tree/main/tollbook#readme)",
+  version: "0.4.1",
+  userAgent: "chaffbroom-tollbook/0.4.1 (+https://github.com/chaffbroom/chaffbroom/tree/main/tollbook#readme)",
   /**
    * Hidden HTML comment that starts the sticky PR comment. The comment is ours only when it
    * starts with this AND was written by the identity we post as. Changing it orphans old comments.
@@ -7444,15 +7444,79 @@ function loadConfig(path) {
   return parseConfig(readFileSync(path, "utf8"));
 }
 
-// src/git.ts
+// src/hosts.ts
 import { execFileSync } from "node:child_process";
-function githubRepo(dir) {
+var HOST_API = {
+  github: "https://api.github.com",
+  gitlab: "https://gitlab.com/api/v4",
+  bitbucket: "https://api.bitbucket.org/2.0"
+};
+var PLATFORMS = ["github", "gitlab", "bitbucket"];
+var TERMS = {
+  github: { label: "GitHub", pr: "PR", ref: "#" },
+  gitlab: { label: "GitLab", pr: "MR", ref: "!" },
+  bitbucket: { label: "Bitbucket", pr: "PR", ref: "#" }
+};
+var SEGMENT = /^[A-Za-z0-9_.-]+$/;
+function checkPath(platform, path) {
+  const parts = path.split("/");
+  const ok = parts.every((p) => SEGMENT.test(p) && p !== "." && p !== "..") && (platform === "gitlab" ? parts.length >= 2 && parts.length <= 20 : parts.length === 2);
+  if (!ok) {
+    const shape = platform === "gitlab" ? '"group/project" (subgroups allowed)' : platform === "bitbucket" ? '"workspace/repo"' : '"owner/name"';
+    throw new ConfigError(`${TERMS[platform].label} repository must be ${shape}, got "${path}"`);
+  }
+  return path;
+}
+function gitlabApi(url) {
+  if (!url) return HOST_API.gitlab;
+  let u;
   try {
-    const url = execFileSync("git", ["-C", dir, "config", "--get", "remote.origin.url"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-    return /github\.com[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(url)?.[1];
+    u = new URL(url);
+  } catch {
+    throw new ConfigError(`gitlab.url is not a URL: "${url}"`);
+  }
+  if (u.protocol !== "https:" || u.username || u.password || u.search || u.hash) throw new ConfigError(`gitlab.url must be a plain https URL, got "${url}"`);
+  return `${u.origin}${u.pathname.replace(/\/+$/, "")}/api/v4`;
+}
+function parseRemote(url) {
+  const m = /^(?:https:\/\/(?:[^@/]+@)?|ssh:\/\/git@|git@)(github\.com|gitlab\.com|bitbucket\.org)[:/](.+?)(?:\.git)?\/?$/.exec(url.trim());
+  if (!m) return void 0;
+  const platform = m[1] === "github.com" ? "github" : m[1] === "gitlab.com" ? "gitlab" : "bitbucket";
+  const path = m[2];
+  try {
+    return { platform, path: checkPath(platform, path) };
   } catch {
     return void 0;
   }
+}
+function originRepo(dir) {
+  try {
+    const url = execFileSync("git", ["-C", dir, "config", "--get", "remote.origin.url"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    return parseRemote(url);
+  } catch {
+    return void 0;
+  }
+}
+function repoFromEnv(env) {
+  if (env.GITLAB_CI === "true" && env.CI_PROJECT_PATH) {
+    return { platform: "gitlab", path: checkPath("gitlab", env.CI_PROJECT_PATH), api: gitlabApi(env.CI_SERVER_URL) };
+  }
+  if (env.BITBUCKET_REPO_FULL_NAME) {
+    return { platform: "bitbucket", path: checkPath("bitbucket", env.BITBUCKET_REPO_FULL_NAME), api: HOST_API.bitbucket };
+  }
+  if (env.GITHUB_REPOSITORY) return { platform: "github", path: checkPath("github", env.GITHUB_REPOSITORY), api: HOST_API.github };
+  return void 0;
+}
+function apiFor(platform) {
+  return HOST_API[platform];
+}
+function authHeaders(platform, env) {
+  if (platform === "github") return env.GITHUB_TOKEN ? { authorization: `Bearer ${env.GITHUB_TOKEN}` } : {};
+  if (platform === "gitlab") return env.GITLAB_TOKEN ? { "private-token": env.GITLAB_TOKEN } : {};
+  const token = env.BITBUCKET_TOKEN;
+  if (!token) return {};
+  if (env.BITBUCKET_EMAIL) return { authorization: `Basic ${Buffer.from(`${env.BITBUCKET_EMAIL}:${token}`).toString("base64")}` };
+  return { authorization: `Bearer ${token}` };
 }
 
 // src/endpoints.ts
@@ -7488,7 +7552,7 @@ async function requestJson(fetchFn, url, opts = {}) {
     headers["content-type"] = "application/json";
     body = JSON.stringify(opts.body);
   }
-  const res = await fetchFn(url, { method, headers, body });
+  const res = await fetchFn(url, { method, headers, body, ...opts.redirect ? { redirect: opts.redirect } : {} });
   const text = await res.text();
   if (!res.ok) throw new HttpError(res.status, url, method, text);
   if (!text) return void 0;
@@ -7580,8 +7644,8 @@ var GitHub = class {
     return this.paginate("/actions/runs", { created: `>=${sinceDate}` }, (r) => r.workflow_runs, max);
   }
   /** filter=all includes jobs from every attempt (reruns), not just the latest. */
-  listJobs(runId) {
-    return this.paginate(`/actions/runs/${runId}/jobs`, { filter: "all" }, (r) => r.jobs, 1e4);
+  listJobs(runId2) {
+    return this.paginate(`/actions/runs/${runId2}/jobs`, { filter: "all" }, (r) => r.jobs, 1e4);
   }
   listCaches(ref) {
     return this.paginate("/actions/caches", { ref }, (r) => r.actions_caches, 1e3);
@@ -7659,6 +7723,44 @@ function mdCode(s, max = MAX_INLINE) {
 
 // src/prices.ts
 import { readFileSync as readFileSync2 } from "node:fs";
+
+// src/prices/bitbucket-pipelines.json
+var bitbucket_pipelines_default = {
+  $comment: "Bitbucket Pipelines on Atlassian's cloud runners. Bitbucket counts build minutes: step time x the step's size (1x, 2x, 4x, ...). Each step's build_seconds_used, as the Pipelines API reports it, is taken as is. Dollars are those minutes at the pay-as-you-go price, which you pay only once the workspace's monthly allowance is used up.",
+  platform: "bitbucket",
+  unit: "build minutes",
+  source: "https://support.atlassian.com/bitbucket-cloud/docs/global-options/",
+  priceSource: "https://www.atlassian.com/licensing/bitbucket",
+  retrieved: "2026-11-29",
+  effective: "2026-11-29",
+  currency: "USD",
+  rounding: "per step, Bitbucket's own build_seconds_used / 60",
+  footnote: "Build minutes are each step's build_seconds_used from the Pipelines API (step time x size: 1x, 2x, 4x, 8x, ... 32x). Dollars are those minutes at Atlassian's pay-as-you-go price of $10 per 1,000 additional build minutes (atlassian.com/licensing/bitbucket, retrieved 2026-11-29; for annual plans from 3 Dec 2026); you pay it only after the workspace's monthly allowance (50 Free, 2,500 Standard, 3,500 Premium) is used up, so this is what the PR would cost at the margin, not your bill. Steps on self-hosted runners use no build minutes and count $0.",
+  selfHosted: {
+    rate: 0,
+    note: "Steps on self-hosted runners use no build minutes: counted at $0 (step minutes shown)."
+  },
+  includedMinutes: "Not deducted: 50 (Free), 2,500 (Standard), 3,500 (Premium) build minutes per month.",
+  skus: {
+    bitbucket_1x: { rate: 0.01, factor: 1, name: "Bitbucket cloud runner 1x (4 GB)" },
+    bitbucket_2x: { rate: 0.01, factor: 2, name: "Bitbucket cloud runner 2x (8 GB)" },
+    bitbucket_4x: { rate: 0.01, factor: 4, name: "Bitbucket cloud runner 4x (16 GB)" },
+    bitbucket_8x: { rate: 0.01, factor: 8, name: "Bitbucket cloud runner 8x (32 GB)" },
+    bitbucket_16x: { rate: 0.01, factor: 16, name: "Bitbucket cloud runner 16x (64 GB)" },
+    bitbucket_24x: { rate: 0.01, factor: 24, name: "Bitbucket cloud runner 24x (96 GB)" },
+    bitbucket_32x: { rate: 0.01, factor: 32, name: "Bitbucket cloud runner 32x (128 GB)" }
+  },
+  labelsSource: "The step's size, read as build_seconds_used / step duration and rounded to the nearest size; it only names the row, the minutes are Bitbucket's own.",
+  labels: {
+    "1x": "bitbucket_1x",
+    "2x": "bitbucket_2x",
+    "4x": "bitbucket_4x",
+    "8x": "bitbucket_8x",
+    "16x": "bitbucket_16x",
+    "24x": "bitbucket_24x",
+    "32x": "bitbucket_32x"
+  }
+};
 
 // src/prices/github-actions.json
 var github_actions_default = {
@@ -7747,15 +7849,69 @@ var github_actions_default = {
   }
 };
 
+// src/prices/gitlab-compute.json
+var gitlab_compute_default = {
+  $comment: "GitLab.com hosted (instance) runners. GitLab counts compute minutes, not dollars: a job uses (duration in seconds / 60) x the cost factor of its machine type, not rounded. Dollars here are those compute minutes at GitLab's add-on price, which you pay only once the top-level group's monthly quota is used up.",
+  platform: "gitlab",
+  unit: "compute minutes",
+  source: "https://docs.gitlab.com/ci/pipelines/compute_minutes/",
+  priceSource: "https://about.gitlab.com/pricing/",
+  retrieved: "2026-11-29",
+  effective: "2026-11-29",
+  currency: "USD",
+  rounding: "per job, job duration in seconds / 60 x the cost factor, not rounded",
+  footnote: "Compute minutes = job duration x the machine type's cost factor (GitLab.com hosted runners; small Linux 1, medium 2, large 3, xlarge 6, 2xlarge 12, GPU 7, macOS M1 6, M2 Pro 12, Windows 1). Dollars are those minutes at GitLab's add-on price of $10 per 1,000 compute minutes (about.gitlab.com/pricing, retrieved 2026-11-29); you pay it only after the top-level group's monthly quota (400 Free, 10,000 Premium, 50,000 Ultimate) is used up, so this is what the MR would cost at the margin, not your bill. Your own runners (project, group, self-managed) use no compute minutes and count $0. Projects in the GitLab OSS program get a 0.5 factor; not applied here.",
+  selfHosted: {
+    rate: 0,
+    note: "Project, group and self-managed instance runners use no GitLab.com compute minutes: counted at $0 (job minutes shown). Map a runner tag to a USD/min rate in runner_map to price your own machines."
+  },
+  includedMinutes: "Not deducted: 400 (Free), 10,000 (Premium), 50,000 (Ultimate) compute minutes per top-level group per month.",
+  skus: {
+    gitlab_linux_small: { rate: 0.01, factor: 1, name: "Linux x86-64 small (cost factor 1)" },
+    gitlab_linux_medium: { rate: 0.01, factor: 2, name: "Linux x86-64 medium (cost factor 2)" },
+    gitlab_linux_large: { rate: 0.01, factor: 3, name: "Linux x86-64 large (cost factor 3)" },
+    gitlab_linux_xlarge: { rate: 0.01, factor: 6, name: "Linux x86-64 xlarge (cost factor 6)" },
+    gitlab_linux_2xlarge: { rate: 0.01, factor: 12, name: "Linux x86-64 2xlarge (cost factor 12)" },
+    gitlab_linux_gpu_medium: { rate: 0.01, factor: 7, name: "Linux x86-64 GPU standard (cost factor 7)" },
+    gitlab_arm_small: { rate: 0.01, factor: 1, name: "Linux Arm64 small (cost factor 1)" },
+    gitlab_arm_medium: { rate: 0.01, factor: 2, name: "Linux Arm64 medium (cost factor 2)" },
+    gitlab_arm_large: { rate: 0.01, factor: 3, name: "Linux Arm64 large (cost factor 3)" },
+    gitlab_macos_m1_medium: { rate: 0.01, factor: 6, name: "macOS M1 medium (cost factor 6, beta)" },
+    gitlab_macos_m2pro_large: { rate: 0.01, factor: 12, name: "macOS M2 Pro large (cost factor 12, beta)" },
+    gitlab_windows_medium: { rate: 0.01, factor: 1, name: "Windows medium (cost factor 1, beta)" }
+  },
+  labelsSource: "GitLab.com hosted runner tags (docs.gitlab.com/ci/runners/hosted_runners/). A job on an instance runner with none of these tags runs on Linux small. The runner's description names its machine type too (k8s.saas-linux-small-amd64.runners-manager.gitlab.com).",
+  labels: {
+    "saas-linux-small-amd64": "gitlab_linux_small",
+    "saas-linux-medium-amd64": "gitlab_linux_medium",
+    "saas-linux-large-amd64": "gitlab_linux_large",
+    "saas-linux-xlarge-amd64": "gitlab_linux_xlarge",
+    "saas-linux-2xlarge-amd64": "gitlab_linux_2xlarge",
+    "saas-linux-medium-amd64-gpu-standard": "gitlab_linux_gpu_medium",
+    "saas-linux-small-arm64": "gitlab_arm_small",
+    "saas-linux-medium-arm64": "gitlab_arm_medium",
+    "saas-linux-large-arm64": "gitlab_arm_large",
+    "saas-macos-medium-m1": "gitlab_macos_m1_medium",
+    "saas-macos-large-m2pro": "gitlab_macos_m2pro_large",
+    "saas-windows-medium-amd64": "gitlab_windows_medium"
+  }
+};
+
 // src/prices.ts
 var DEFAULT_PRICES = github_actions_default;
-function loadPriceTable(path) {
-  if (!path) return DEFAULT_PRICES;
+var GITLAB_PRICES = gitlab_compute_default;
+var BITBUCKET_PRICES = bitbucket_pipelines_default;
+function pricesFor(platform = "github") {
+  return platform === "gitlab" ? GITLAB_PRICES : platform === "bitbucket" ? BITBUCKET_PRICES : DEFAULT_PRICES;
+}
+function loadPriceTable(path, platform = "github") {
+  if (!path) return pricesFor(platform);
   const t = JSON.parse(readFileSync2(path, "utf8"));
   if (!t.skus || !t.labels) throw new Error(`${path}: price table needs "skus" and "labels"`);
   return t;
 }
 var toMicros = (usd2) => Math.round(usd2 * 1e6);
+var OWN_RUNNER = "own-runner";
 function priceRunner(job, ctx) {
   const labels = job.labels ?? [];
   const selfHosted = (label) => ({
@@ -7788,6 +7944,7 @@ function priceRunner(job, ctx) {
       if (p) return unverified ? { ...p, unverified: true } : p;
     }
   }
+  if (labels.includes(OWN_RUNNER)) return selfHosted(OWN_RUNNER);
   return { kind: "unknown", label: labels.join(","), microsPerMinute: 0, free: false };
 }
 
@@ -7817,11 +7974,11 @@ function costJobs(input, pricing) {
   return jobs.map((j) => {
     const runner = priceRunner(j, pricing);
     const completed = j.status === "completed";
-    const minutes = completed ? billableMinutes(j) : 0;
+    const minutes2 = completed ? j.minutes_override ?? billableMinutes(j) : 0;
     let bucket;
     if (!completed) bucket = "in-progress";
-    else if (j.run_attempt < (latestAttemptByName.get(j.name) ?? j.run_attempt) && minutes > 0) bucket = "rerun";
-    else if (j.conclusion === "skipped" || minutes === 0) bucket = j.conclusion === "cancelled" ? "cancelled" : "skipped";
+    else if (j.run_attempt < (latestAttemptByName.get(j.name) ?? j.run_attempt) && minutes2 > 0) bucket = "rerun";
+    else if (j.conclusion === "skipped" || minutes2 === 0) bucket = j.conclusion === "cancelled" ? "cancelled" : "skipped";
     else if (j.conclusion === "cancelled") bucket = "cancelled";
     else if (j.conclusion === "failure" || j.conclusion === "timed_out") bucket = "failed";
     else bucket = "useful";
@@ -7833,8 +7990,8 @@ function costJobs(input, pricing) {
       name: j.name,
       conclusion: j.conclusion,
       bucket,
-      minutes,
-      micros: minutes * runner.microsPerMinute,
+      minutes: minutes2,
+      micros: Math.round(minutes2 * runner.microsPerMinute),
       runner
     };
   });
@@ -7858,7 +8015,9 @@ function summarize(inputs, pricing, ignoreWorkflows = []) {
     cancelledRuns: 0,
     jobs: [],
     bySku: [],
-    warnings: []
+    warnings: [],
+    hostedMinutes: 0,
+    ownMinutes: 0
   };
   const lines = /* @__PURE__ */ new Map();
   const skus = /* @__PURE__ */ new Map();
@@ -7876,6 +8035,8 @@ function summarize(inputs, pricing, ignoreWorkflows = []) {
       b.jobs++;
       s.minutes += j.minutes;
       s.totalMicros += j.micros;
+      if (j.runner.kind === "hosted") s.hostedMinutes += j.minutes;
+      else s.ownMinutes += j.minutes;
       if (j.runner.kind === "unknown" && j.minutes > 0) unknownLabels.add(j.runner.label || "(none)");
       if (j.runner.unverified && j.minutes > 0) unverifiedLabels.add(`${j.runner.label} -> ${j.runner.sku}`);
       const k = `${j.workflow}\0${j.name}`;
@@ -8058,6 +8219,393 @@ async function addNet(gh, summary, now) {
   }
 }
 
+// src/ci.ts
+function numberAttempts(jobs, order = (a, b) => a.id - b.id) {
+  const seen = /* @__PURE__ */ new Map();
+  for (const j of [...jobs].sort(order)) {
+    const n = (seen.get(j.name) ?? 0) + 1;
+    seen.set(j.name, n);
+    j.run_attempt = n;
+  }
+  return jobs;
+}
+
+// src/bitbucket.ts
+var RESULT = { SUCCESSFUL: "success", FAILED: "failure", ERROR: "failure", STOPPED: "cancelled", EXPIRED: "cancelled", NOT_RUN: "skipped", SKIPPED: "skipped" };
+function selectorName(p) {
+  const s = p.target?.selector;
+  if (!s?.type || s.type === "default") return "default";
+  const kind = s.type === "pull-requests" || s.type === "pullrequests" ? "pull-requests" : s.type;
+  return s.pattern ? `${kind}: ${s.pattern}` : kind;
+}
+var runId = (p) => p.build_number * 1e3 + (p.run_number ?? 1);
+var SIZES = [1, 2, 4, 8, 16, 24, 32];
+function toStep(s, id, pipelineRun, workflow, table) {
+  const done = s.state?.name === "COMPLETED";
+  const result = s.state?.result?.name ?? "";
+  const duration = s.duration_in_seconds ?? 0;
+  const used = s.build_seconds_used ?? 0;
+  let labels;
+  let minutes2;
+  if (used > 0 || duration === 0) {
+    const ratio = duration >= 10 ? used / duration : 1;
+    const size = SIZES.reduce((best, x) => Math.abs(x - ratio) < Math.abs(best - ratio) ? x : best, 1);
+    labels = [table.labels[`${size}x`] ? `${size}x` : "1x"];
+    minutes2 = used / 60;
+  } else {
+    labels = [OWN_RUNNER];
+    minutes2 = duration / 60;
+  }
+  return {
+    id,
+    run_id: pipelineRun,
+    run_attempt: s.run_number ?? 1,
+    name: s.name ?? "step",
+    workflow_name: workflow,
+    status: done ? "completed" : "in_progress",
+    conclusion: done ? RESULT[result] ?? "failure" : null,
+    started_at: s.started_on ?? null,
+    completed_at: s.completed_on ?? null,
+    labels,
+    minutes_override: done ? minutes2 : 0
+  };
+}
+var BitbucketCi = class {
+  constructor(path, env, fetchFn, api, table) {
+    this.path = path;
+    this.fetchFn = fetchFn;
+    this.api = api;
+    this.table = table;
+    this.headers = authHeaders("bitbucket", env);
+    this.selfStep = env.BITBUCKET_STEP_UUID || void 0;
+    const [ws, name] = path.split("/");
+    this.repo = `${api}/repositories/${encodeURIComponent(ws ?? "")}/${encodeURIComponent(name ?? "")}`;
+  }
+  path;
+  fetchFn;
+  api;
+  table;
+  platform = "bitbucket";
+  headers;
+  repo;
+  stepId = 1;
+  /** The cost step itself (BITBUCKET_STEP_UUID): still running while it counts, so left out. */
+  selfStep;
+  get(url) {
+    return requestJson(this.fetchFn, url, { headers: this.headers, redirect: "error" });
+  }
+  send(method, url, body) {
+    return requestJson(this.fetchFn, url, { method, headers: this.headers, body, redirect: "error" });
+  }
+  /** Follows `next` links, but only ones on this repository's API path (a page never sends the token elsewhere). */
+  async pages(first, max, stop) {
+    const out = [];
+    let url = first;
+    for (let i = 0; url && out.length < max && i < 1e3; i++) {
+      const res = await this.get(url) ?? {};
+      const items = res.values ?? [];
+      out.push(...items);
+      if (stop?.(items)) break;
+      url = res.next && res.next.startsWith(`${this.repo}/`) ? res.next : void 0;
+    }
+    return out.slice(0, max);
+  }
+  async getChange(id) {
+    const pr = await this.get(`${this.repo}/pullrequests/${id}`);
+    return { number: pr.id, sourceBranch: pr.source?.branch?.name ?? "", createdAt: pr.created_on };
+  }
+  async findOpenChange(branch) {
+    const q = `source.branch.name = ${JSON.stringify(branch)} AND source.repository.full_name = ${JSON.stringify(this.path)} AND state = "OPEN"`;
+    const res = await this.get(`${this.repo}/pullrequests${qs({ q, sort: "-created_on", pagelen: 5 })}`);
+    return (res?.values ?? []).find((p) => p.source?.branch?.name === branch && this.ours(p))?.id;
+  }
+  /** A PR from this repository, not from a fork with a branch of the same name. */
+  ours(p) {
+    return p.source?.repository?.full_name?.toLowerCase() === this.path.toLowerCase();
+  }
+  async steps(p) {
+    const workflow = selectorName(p);
+    const steps = (await this.pages(`${this.repo}/pipelines/${encodeURIComponent(p.uuid)}/steps/${qs({ pagelen: 100 })}`, 1e4)).filter((s) => s.uuid !== this.selfStep);
+    const jobs = steps.map((s) => toStep(s, this.stepId++, runId(p), workflow, this.table));
+    if (!steps.some((s) => (s.run_number ?? 1) > 1)) numberAttempts(jobs, (a, b) => (a.started_at ?? "").localeCompare(b.started_at ?? "") || a.id - b.id);
+    return jobs;
+  }
+  toRun(p, pr) {
+    const done = p.state?.name === "COMPLETED";
+    return {
+      id: runId(p),
+      name: selectorName(p),
+      workflow_id: 0,
+      run_attempt: p.run_number ?? 1,
+      event: p.target?.type === "pipeline_pullrequest_target" ? "pull_request" : (p.trigger?.name ?? "push").toLowerCase(),
+      status: done ? "completed" : "in_progress",
+      conclusion: done ? RESULT[p.state?.result?.name ?? ""] ?? "failure" : null,
+      head_branch: p.target?.ref_name ?? p.target?.source ?? null,
+      head_sha: p.target?.commit?.hash ?? "",
+      created_at: p.created_on ?? "",
+      updated_at: p.completed_on ?? p.created_on ?? "",
+      pull_requests: pr !== void 0 ? [{ number: pr }] : []
+    };
+  }
+  /**
+   * The PR's pipelines: pull-request pipelines of this PR, and branch pipelines of its source
+   * branch created after the PR was opened (Bitbucket does not link those to the PR).
+   */
+  async changeRuns(change, max) {
+    const list = await this.pages(`${this.repo}/pipelines/${qs({ "target.branch": change.sourceBranch, sort: "-created_on", pagelen: 100 })}`, max);
+    const mine = list.filter((p) => {
+      if (p.target?.pullrequest?.id !== void 0) return p.target.pullrequest.id === change.number;
+      return p.target?.ref_type === "branch" && p.target.ref_name === change.sourceBranch && (!change.createdAt || !p.created_on || p.created_on >= change.createdAt);
+    });
+    const inputs = [];
+    for (const p of mine) inputs.push({ run: this.toRun(p, change.number), jobs: await this.steps(p) });
+    return { inputs, warnings: [] };
+  }
+  async weeklyRuns(sinceDate, max) {
+    const since = `${sinceDate}T00:00:00`;
+    const all = await this.pages(`${this.repo}/pipelines/${qs({ sort: "-created_on", pagelen: 100 })}`, max, (page) => page.some((p) => (p.created_on ?? "") < since));
+    const pipelines = all.filter((p) => (p.created_on ?? "") >= since);
+    const warnings = [];
+    const prByRun = /* @__PURE__ */ new Map();
+    let pulls = [];
+    if (pipelines.some((p) => p.target?.pullrequest?.id === void 0 && p.target?.ref_type === "branch")) {
+      try {
+        const q = `updated_on >= ${sinceDate}T00:00:00+00:00`;
+        pulls = (await this.pages(`${this.repo}/pullrequests${qs({ q, pagelen: 50 })}&state=OPEN&state=MERGED&state=DECLINED&state=SUPERSEDED`, 1e3)).filter((x) => this.ours(x));
+      } catch (e) {
+        warnings.push(`Branch pipelines not matched to pull requests (could not list pull requests: ${e.message.split("\n")[0]?.slice(0, 200)})`);
+      }
+    }
+    const inputs = [];
+    for (const p of pipelines) {
+      let pr = p.target?.pullrequest?.id;
+      if (pr === void 0 && p.target?.ref_type === "branch" && p.target.selector?.type !== "custom") {
+        pr = pulls.filter((x) => x.source?.branch?.name === p.target?.ref_name && (!x.created_on || !p.created_on || x.created_on <= p.created_on)).sort((a, b) => (b.created_on ?? "").localeCompare(a.created_on ?? ""))[0]?.id;
+      }
+      if (pr !== void 0) prByRun.set(runId(p), pr);
+      inputs.push({ run: this.toRun(p, pr), jobs: await this.steps(p) });
+    }
+    return { inputs, prByRun, warnings };
+  }
+  async whoAmI() {
+    try {
+      return (await this.get(`${this.api}/user`))?.uuid || void 0;
+    } catch {
+      return void 0;
+    }
+  }
+  async listComments(id) {
+    const list = await this.pages(`${this.repo}/pullrequests/${id}/comments${qs({ pagelen: 100 })}`, 5e3);
+    return list.filter((c) => !c.deleted).map((c) => ({ id: c.id, body: c.content?.raw ?? "", author: c.user?.uuid ?? "" }));
+  }
+  async createComment(id, body) {
+    const c = await this.send("POST", `${this.repo}/pullrequests/${id}/comments`, { content: { raw: body } });
+    return { id: c.id };
+  }
+  async updateComment(id, commentId, body) {
+    await this.send("PUT", `${this.repo}/pullrequests/${id}/comments/${commentId}`, { content: { raw: body } });
+  }
+  /** Only when the repository's issue tracker is on; it is off by default on Bitbucket. */
+  async createIssue(title, body) {
+    const repo = await this.get(this.repo);
+    if (!repo?.has_issues) return { skipped: "the issue tracker of this repository is off (Repository settings > Issue tracker), so no issue was opened" };
+    const i = await this.send("POST", `${this.repo}/issues`, { title, content: { raw: body }, kind: "task" });
+    return { url: i.links?.html?.href ?? "" };
+  }
+};
+
+// src/gitlab.ts
+function pipelineName(p) {
+  if (p.name) return p.name;
+  const by = {
+    push: "branch pipeline",
+    merge_request_event: "MR pipeline",
+    schedule: "scheduled pipeline",
+    web: "pipeline run from the UI",
+    api: "pipeline run from the API",
+    trigger: "triggered pipeline",
+    parent_pipeline: "child pipeline",
+    pipeline: "multi-project pipeline",
+    external_pull_request_event: "external PR pipeline"
+  };
+  return by[p.source ?? ""] ?? `${p.source ?? "other"} pipeline`;
+}
+var MR_REF = /^refs\/merge-requests\/(\d+)\/(?:head|merge|train)$/;
+var FINISHED = { success: "success", failed: "failure", canceled: "cancelled", skipped: "skipped", manual: "skipped" };
+function toJob(j, pipelineId, workflow, table, gitlabCom) {
+  const finished = FINISHED[j.status];
+  const instance = gitlabCom && Boolean(j.runner && (j.runner.runner_type === "instance_type" || j.runner.is_shared));
+  const tags = j.tag_list ?? [];
+  let labels;
+  let minutes2 = (j.duration ?? 0) > 0 ? j.duration / 60 : 0;
+  if (instance) {
+    const fromTag = tags.find((t) => table.labels[t]);
+    const fromRunner = /(saas-[a-z0-9-]+?)\.runners-manager/.exec(j.runner?.description ?? "")?.[1];
+    const machine = fromTag ?? (fromRunner && table.labels[fromRunner] ? fromRunner : "saas-linux-small-amd64");
+    const factor = table.skus[table.labels[machine] ?? ""]?.factor ?? 1;
+    labels = [machine, ...tags.filter((t) => t !== machine)];
+    minutes2 *= factor;
+  } else {
+    labels = [...tags, OWN_RUNNER];
+  }
+  return {
+    id: j.id,
+    run_id: pipelineId,
+    run_attempt: 1,
+    name: j.name,
+    workflow_name: workflow,
+    status: finished ? "completed" : "in_progress",
+    conclusion: finished ?? null,
+    created_at: j.created_at,
+    started_at: j.started_at ?? null,
+    completed_at: j.finished_at ?? null,
+    labels,
+    runner_name: j.runner?.description ?? null,
+    minutes_override: finished ? minutes2 : 0
+  };
+}
+var GitLabCi = class {
+  constructor(path, env, fetchFn, api, table) {
+    this.path = path;
+    this.fetchFn = fetchFn;
+    this.api = api;
+    this.table = table;
+    this.headers = authHeaders("gitlab", env);
+    this.selfJob = env.GITLAB_CI === "true" && env.CI_JOB_ID ? Number(env.CI_JOB_ID) : void 0;
+    this.project = `${api}/projects/${encodeURIComponent(path)}`;
+    this.gitlabCom = api === HOST_API.gitlab;
+  }
+  path;
+  fetchFn;
+  api;
+  table;
+  platform = "gitlab";
+  headers;
+  project;
+  gitlabCom;
+  /** The cost job itself (CI_JOB_ID): still running while it counts, so left out rather than reported as running. */
+  selfJob;
+  get(url) {
+    return requestJson(this.fetchFn, url, { headers: this.headers, redirect: "error" });
+  }
+  send(method, url, body) {
+    return requestJson(this.fetchFn, url, { method, headers: this.headers, body, redirect: "error" });
+  }
+  async pages(path, params, max, stop) {
+    const out = [];
+    for (let page = 1; out.length < max; page++) {
+      const items = await this.get(`${this.project}${path}${qs({ ...params, per_page: 100, page })}`) ?? [];
+      out.push(...items);
+      if (items.length < 100 || stop?.(items)) break;
+    }
+    return out.slice(0, max);
+  }
+  async getChange(iid) {
+    const mr = await this.get(`${this.project}/merge_requests/${iid}`);
+    return { number: mr.iid, sourceBranch: mr.source_branch, createdAt: mr.created_at };
+  }
+  async findOpenChange(branch) {
+    const [id, list] = await Promise.all([this.projectId(), this.get(`${this.project}/merge_requests${qs({ source_branch: branch, state: "opened", order_by: "created_at", sort: "desc", per_page: 20 })}`)]);
+    return (list ?? []).find((m) => m.source_branch === branch && id !== void 0 && m.source_project_id === id)?.iid;
+  }
+  /** The pipeline's jobs, retried ones included, and the jobs of its child pipelines (same project, 3 levels). */
+  async pipelineJobs(p, depth = 0) {
+    const name = pipelineName(p);
+    const jobs = (await this.pages(`/pipelines/${p.id}/jobs`, { include_retried: "true" }, 1e4)).filter((j) => j.id !== this.selfJob).map((j) => toJob(j, p.id, name, this.table, this.gitlabCom));
+    numberAttempts(jobs);
+    if (depth >= 3) return jobs;
+    const bridges = await this.pages(`/pipelines/${p.id}/bridges`, {}, 1e3);
+    for (const b of bridges) {
+      const child = b.downstream_pipeline;
+      if (!child || child.project_id !== void 0 && String(child.project_id) !== String(await this.projectId())) continue;
+      const cp = await this.get(`${this.project}/pipelines/${child.id}`);
+      for (const j of await this.pipelineJobs({ ...cp, name: cp.name ?? `${name} (child)` }, depth + 1)) jobs.push({ ...j, run_id: p.id });
+    }
+    return jobs;
+  }
+  pid;
+  projectId() {
+    this.pid ??= this.get(this.project).then((x) => x?.id, () => void 0);
+    return this.pid;
+  }
+  toRun(p, mr) {
+    const status = p.status ?? "";
+    const done = ["success", "failed", "canceled", "skipped"].includes(status);
+    return {
+      id: p.id,
+      name: pipelineName(p),
+      workflow_id: 0,
+      run_attempt: 1,
+      event: p.source ?? "unknown",
+      status: done ? "completed" : "in_progress",
+      conclusion: done ? FINISHED[status] ?? null : null,
+      head_branch: p.ref ?? null,
+      head_sha: p.sha ?? "",
+      created_at: p.created_at ?? "",
+      updated_at: p.updated_at ?? "",
+      html_url: p.web_url,
+      pull_requests: mr !== void 0 ? [{ number: mr }] : []
+    };
+  }
+  async changeRuns(change, max) {
+    const pipelines = await this.pages(`/merge_requests/${change.number}/pipelines`, {}, max);
+    const inputs = [];
+    for (const p of pipelines) inputs.push({ run: this.toRun(p, change.number), jobs: await this.pipelineJobs(p) });
+    return { inputs, warnings: [] };
+  }
+  async weeklyRuns(sinceDate, max) {
+    const since = `${sinceDate}T00:00:00Z`;
+    const all = await this.pages("/pipelines", { updated_after: since, order_by: "id", sort: "desc" }, max);
+    const pipelines = all.filter((p) => (p.created_at ?? since) >= since && p.source !== "parent_pipeline");
+    const prByRun = /* @__PURE__ */ new Map();
+    const warnings = [];
+    const branchRuns = pipelines.filter((p) => !MR_REF.test(p.ref ?? ""));
+    let mrs = [];
+    if (branchRuns.length) {
+      try {
+        const id = await this.projectId();
+        mrs = (await this.pages("/merge_requests", { state: "all", updated_after: since, order_by: "updated_at", sort: "desc" }, 1e3)).filter((m) => id !== void 0 && m.source_project_id === id);
+      } catch (e) {
+        warnings.push(`Branch pipelines not matched to merge requests (could not list merge requests: ${e.message.split("\n")[0]?.slice(0, 200)})`);
+      }
+    }
+    const inputs = [];
+    for (const p of pipelines) {
+      const fromRef = MR_REF.exec(p.ref ?? "")?.[1];
+      let mr = fromRef ? Number(fromRef) : void 0;
+      if (mr === void 0 && p.source !== "schedule") {
+        const match = mrs.filter((m) => m.source_branch === p.ref && (!m.created_at || !p.created_at || m.created_at <= p.created_at)).sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""))[0];
+        mr = match?.iid;
+      }
+      if (mr !== void 0) prByRun.set(p.id, mr);
+      inputs.push({ run: this.toRun(p, mr), jobs: await this.pipelineJobs(p) });
+    }
+    return { inputs, prByRun, warnings };
+  }
+  async whoAmI() {
+    try {
+      return (await this.get(`${this.api}/user`))?.username || void 0;
+    } catch {
+      return void 0;
+    }
+  }
+  async listComments(iid) {
+    const notes = await this.pages(`/merge_requests/${iid}/notes`, { sort: "asc", order_by: "created_at" }, 5e3);
+    return notes.filter((n) => !n.system).map((n) => ({ id: n.id, body: n.body ?? "", author: n.author?.username ?? "" }));
+  }
+  async createComment(iid, body) {
+    const n = await this.send("POST", `${this.project}/merge_requests/${iid}/notes`, { body });
+    return { id: n.id };
+  }
+  async updateComment(iid, id, body) {
+    await this.send("PUT", `${this.project}/merge_requests/${iid}/notes/${id}`, { body });
+  }
+  async createIssue(title, body, label) {
+    const i = await this.send("POST", `${this.project}/issues`, { title, description: body, labels: label });
+    return { url: i.web_url };
+  }
+};
+
 // src/render.ts
 function usd(micros) {
   if (micros === 0) return "$0.00";
@@ -8076,7 +8624,23 @@ function bytes(n) {
   return `${v.toFixed(v >= 10 ? 0 : 1)} ${units[i]}`;
 }
 var cell = (s) => mdText(s, 200);
+function minutes(n) {
+  return Number.isInteger(n) ? String(n) : n.toFixed(1);
+}
+function stickyMarker(platform = "github") {
+  if (platform !== "bitbucket") return BRAND.commentMarker;
+  const id = /<!--\s*(.*?)\s*-->/.exec(BRAND.commentMarker)?.[1] ?? "tollbook";
+  return `[//]: # (${id})`;
+}
+function words(platform = "github") {
+  return platform === "gitlab" ? { pr: "MR", prs: "MRs", ref: "!", run: "pipeline", workflow: "Pipeline", workflows: "pipelines" } : platform === "bitbucket" ? { pr: "PR", prs: "PRs", ref: "#", run: "pipeline", workflow: "Pipeline", workflows: "pipelines" } : { pr: "PR", prs: "PRs", ref: "#", run: "workflow run", workflow: "Workflow", workflows: "workflows" };
+}
+function platformMinutes(s, t) {
+  const own = s.ownMinutes > 0 ? ` + ${minutes(s.ownMinutes)} min on your own runners` : "";
+  return `${minutes(s.hostedMinutes)} ${t.unit ?? "minutes"}${own}`;
+}
 function priceFootnote(t) {
+  if (t.footnote) return `${t.footnote} Table retrieved ${t.retrieved}.`;
   return `List prices effective ${t.effective} (source: ${t.source}, retrieved ${t.retrieved}). Per job, rounded up to the minute. Self-hosted runners counted at $${t.selfHosted.rate.toFixed(3)}/min. Plan-included minutes are not deducted.`;
 }
 function netLine(s) {
@@ -8089,14 +8653,16 @@ function netLine(s) {
 function prComment(s, o) {
   const waste = s.byBucket.rerun.micros + s.byBucket.cancelled.micros;
   const over = o.budgetUsd !== void 0 && s.totalMicros > Math.round(o.budgetUsd * 1e6);
+  const w = words(o.platform);
+  const github = (o.platform ?? "github") === "github";
   const lines = [
-    BRAND.commentMarker,
-    `### ${BRAND.displayName}: ${usd(s.totalMicros)} for this PR`,
+    stickyMarker(o.platform),
+    `### ${BRAND.displayName}: ${usd(s.totalMicros)} for this ${w.pr}`,
     ...netLine(s),
     "",
-    `${plural(s.runs, "workflow run")} \xB7 ${s.minutes} billable minutes \xB7 ${s.rerunRuns} rerun${s.rerunRuns === 1 ? "" : "s"} \xB7 ${s.cancelledRuns} cancelled`,
+    github ? `${plural(s.runs, "workflow run")} \xB7 ${s.minutes} billable minutes \xB7 ${s.rerunRuns} rerun${s.rerunRuns === 1 ? "" : "s"} \xB7 ${s.cancelledRuns} cancelled` : `${plural(s.runs, w.run)} \xB7 ${platformMinutes(s, o.table)} \xB7 ${plural(s.byBucket.rerun.jobs, github ? "rerun" : "retried job")} \xB7 ${s.cancelledRuns} cancelled`,
     "",
-    `**Waste:** ${usd(waste)} (reruns ${usd(s.byBucket.rerun.micros)} / ${s.byBucket.rerun.minutes} min, cancelled ${usd(s.byBucket.cancelled.micros)} / ${s.byBucket.cancelled.minutes} min)` + (s.byBucket.failed.micros ? ` \xB7 failed runs ${usd(s.byBucket.failed.micros)}` : "")
+    `**Waste:** ${usd(waste)} (${github ? "reruns" : "retried jobs"} ${usd(s.byBucket.rerun.micros)} / ${minutes(s.byBucket.rerun.minutes)} min, cancelled ${usd(s.byBucket.cancelled.micros)} / ${minutes(s.byBucket.cancelled.minutes)} min)` + (s.byBucket.failed.micros ? ` \xB7 failed runs ${usd(s.byBucket.failed.micros)}` : "")
   ];
   if (o.budgetUsd !== void 0) {
     lines.push("", over ? `**Over budget:** ${usd(s.totalMicros)} > $${o.budgetUsd.toFixed(2)}` : `Budget: $${o.budgetUsd.toFixed(2)} (within)`);
@@ -8107,9 +8673,9 @@ function prComment(s, o) {
   }
   const top = s.jobs.filter((j) => j.minutes > 0).slice(0, o.topJobs ?? 15);
   if (top.length) {
-    lines.push("", "| Workflow / job | Runner | Executions | Minutes | Cost | Waste |", "| --- | --- | ---: | ---: | ---: | ---: |");
+    lines.push("", `| ${w.workflow} / ${github ? "job" : o.platform === "bitbucket" ? "step" : "job"} | Runner | Executions | Minutes | Cost | Waste |`, "| --- | --- | ---: | ---: | ---: | ---: |");
     for (const j of top) {
-      lines.push(`| ${cell(j.workflow)} / ${cell(j.job)} | ${cell(j.runner)} | ${j.executions} | ${j.minutes} | ${usd(j.micros)} | ${j.wasteMicros ? usd(j.wasteMicros) : "-"} |`);
+      lines.push(`| ${cell(j.workflow)} / ${cell(j.job)} | ${cell(j.runner)} | ${j.executions} | ${minutes(j.minutes)} | ${usd(j.micros)} | ${j.wasteMicros ? usd(j.wasteMicros) : "-"} |`);
     }
     const rest = s.jobs.filter((j) => j.minutes > 0).length - top.length;
     if (rest > 0) lines.push("", `_${rest} more jobs not shown._`);
@@ -8120,36 +8686,38 @@ function prComment(s, o) {
       `Cache: ${s.cache.entries} entr${s.cache.entries === 1 ? "y" : "ies"} for ${mdCode(s.cache.ref)} (${bytes(s.cache.bytes)})` + (s.cache.lastAccessedAt ? `, last used ${mdText(s.cache.lastAccessedAt)}` : "") + ". GitHub does not expose cache hit/miss through the API."
     );
   }
-  for (const w of s.warnings) lines.push("", `> ${mdText(w, 1e3)}`);
+  for (const w2 of s.warnings) lines.push("", `> ${mdText(w2, 1e3)}`);
   lines.push("", `<sub>${mdText(priceFootnote(o.table), 1e3)}</sub>`);
   return lines.join("\n");
 }
-function weeklyMarkdown(w, table, top = 5) {
+function weeklyMarkdown(w, table, top = 5, platform = "github") {
   const t = w.totals;
+  const v = words(platform);
+  const github = platform === "github";
   const lines = [
     `### ${BRAND.displayName}: weekly summary ${w.since} to ${w.until}`,
     "",
-    `**${usd(t.totalMicros)}** across ${plural(t.runs, "run")}, ${t.minutes} billable minutes.`,
+    github ? `**${usd(t.totalMicros)}** across ${plural(t.runs, "run")}, ${t.minutes} billable minutes.` : `**${usd(t.totalMicros)}** across ${plural(t.runs, v.run)}, ${platformMinutes(t, table)}.`,
     ...netLine(t),
     "",
-    `**Rerun waste: ${usd(t.byBucket.rerun.micros)}** (${t.byBucket.rerun.minutes} min) \xB7 cancelled: ${usd(t.byBucket.cancelled.micros)} (${t.byBucket.cancelled.minutes} min) \xB7 failed: ${usd(t.byBucket.failed.micros)}`,
+    `**${github ? "Rerun" : "Retried-job"} waste: ${usd(t.byBucket.rerun.micros)}** (${minutes(t.byBucket.rerun.minutes)} min) \xB7 cancelled: ${usd(t.byBucket.cancelled.micros)} (${minutes(t.byBucket.cancelled.minutes)} min) \xB7 failed: ${usd(t.byBucket.failed.micros)}`,
     "",
-    `#### Top ${top} most expensive workflows`,
+    `#### Top ${top} most expensive ${v.workflows}`,
     "",
-    "| # | Workflow | Runs | Minutes | Cost | Rerun waste | Cancelled |",
+    `| # | ${v.workflow} | Runs | Minutes | Cost | ${github ? "Rerun" : "Retried"} waste | Cancelled |`,
     "| ---: | --- | ---: | ---: | ---: | ---: | ---: |"
   ];
   w.workflows.slice(0, top).forEach((x, i) => {
-    lines.push(`| ${i + 1} | ${cell(x.workflow)} | ${x.runs} | ${x.minutes} | ${usd(x.micros)} | ${usd(x.rerunMicros)} | ${usd(x.cancelledMicros)} |`);
+    lines.push(`| ${i + 1} | ${cell(x.workflow)} | ${x.runs} | ${minutes(x.minutes)} | ${usd(x.micros)} | ${usd(x.rerunMicros)} | ${usd(x.cancelledMicros)} |`);
   });
   if (!w.workflows.length) lines.push("| - | no runs | 0 | 0 | $0.00 | $0.00 | $0.00 |");
   if (w.prs.length) {
-    lines.push("", `#### Most expensive PRs`, "");
-    for (const p of w.prs.slice(0, top)) lines.push(`- #${p.number}: ${usd(p.micros)} over ${p.runs} run${p.runs === 1 ? "" : "s"}`);
+    lines.push("", `#### Most expensive ${v.prs}`, "");
+    for (const p of w.prs.slice(0, top)) lines.push(`- ${v.ref}${p.number}: ${usd(p.micros)} over ${p.runs} run${p.runs === 1 ? "" : "s"}`);
   }
   if (t.bySku.length) {
     lines.push("", "#### By runner", "");
-    for (const s of t.bySku) lines.push(`- ${cell(s.sku)}: ${s.minutes} min, ${usd(s.micros)}`);
+    for (const s of t.bySku) lines.push(`- ${cell(s.sku)}: ${minutes(s.minutes)} min, ${usd(s.micros)}`);
   }
   for (const warn of t.warnings) lines.push("", `> ${mdText(warn, 1e3)}`);
   lines.push("", `<sub>${mdText(priceFootnote(table), 1e3)}</sub>`);
@@ -8160,41 +8728,120 @@ function plural(n, word) {
 }
 function textSummary(s) {
   const lines = [
-    `total ${usd(s.totalMicros)} \xB7 ${s.minutes} min \xB7 ${plural(s.runs, "run")} \xB7 rerun waste ${usd(s.byBucket.rerun.micros)} \xB7 cancelled ${usd(s.byBucket.cancelled.micros)}` + (s.byBucket.failed.micros ? ` \xB7 failed runs ${usd(s.byBucket.failed.micros)}` : "") + (s.net ? ` \xB7 \u2248 net ${usd(s.net.micros)} (${(s.net.factor * 100).toFixed(0)}% of list, ${s.net.month})` : "")
+    `total ${usd(s.totalMicros)} \xB7 ${minutes(s.minutes)} min \xB7 ${plural(s.runs, "run")} \xB7 rerun waste ${usd(s.byBucket.rerun.micros)} \xB7 cancelled ${usd(s.byBucket.cancelled.micros)}` + (s.byBucket.failed.micros ? ` \xB7 failed runs ${usd(s.byBucket.failed.micros)}` : "") + (s.net ? ` \xB7 \u2248 net ${usd(s.net.micros)} (${(s.net.factor * 100).toFixed(0)}% of list, ${s.net.month})` : "")
   ];
   for (const j of s.jobs.filter((x) => x.minutes > 0)) {
-    lines.push(`  ${usd(j.micros).padStart(8)}  ${String(j.minutes).padStart(5)} min  ${oneLine(j.workflow)} / ${oneLine(j.job)}  [${oneLine(j.runner)}]`);
+    lines.push(`  ${usd(j.micros).padStart(8)}  ${minutes(j.minutes).padStart(5)} min  ${oneLine(j.workflow)} / ${oneLine(j.job)}  [${oneLine(j.runner)}]`);
   }
   for (const w of s.warnings) lines.push(`warning: ${oneLine(w)}`);
   return lines.join("\n");
 }
 
+// src/platform.ts
+function ciHost(ref, env, fetchFn, table) {
+  if (ref.platform === "gitlab") return new GitLabCi(ref.path, env, fetchFn, ref.api, table);
+  if (ref.platform === "bitbucket") return new BitbucketCi(ref.path, env, fetchFn, ref.api, table);
+  throw new Error("GitHub goes through github.ts");
+}
+async function changeNumber(host, given, env) {
+  if (given !== void 0) return given;
+  if (host.platform === "gitlab") {
+    if (env.CI_MERGE_REQUEST_IID && /^\d+$/.test(env.CI_MERGE_REQUEST_IID)) return Number(env.CI_MERGE_REQUEST_IID);
+    for (const ref of (env.CI_OPEN_MERGE_REQUESTS ?? "").split(",")) {
+      const m = /^(.+)!(\d+)$/.exec(ref.trim());
+      if (m && m[1] === host.path) return Number(m[2]);
+    }
+    const branch = env.CI_COMMIT_BRANCH;
+    return branch ? host.findOpenChange(branch) : void 0;
+  }
+  if (env.BITBUCKET_PR_ID && /^\d+$/.test(env.BITBUCKET_PR_ID)) return Number(env.BITBUCKET_PR_ID);
+  return env.BITBUCKET_BRANCH ? host.findOpenChange(env.BITBUCKET_BRANCH) : void 0;
+}
+async function hostPrCost(host, n, config, table, budgetUsd, now) {
+  const change = await host.getChange(n);
+  const { inputs, warnings } = await host.changeRuns(change, config.maxRuns);
+  const pricing = { table, runnerMap: config.runnerMap, isPublic: false };
+  const summary = summarize(inputs, pricing, config.ignoreWorkflows);
+  summary.warnings.push(...warnings);
+  const budget = budgetUsd ?? config.budgetUsd;
+  const overBudget = budget !== void 0 && summary.totalMicros > Math.round(budget * 1e6);
+  const markdown = prComment(summary, { pr: n, table, budgetUsd: budget, checkedAt: now, platform: host.platform });
+  return { summary, overBudget, markdown };
+}
+async function upsertHostComment(host, n, body, author) {
+  const marker = stickyMarker(host.platform);
+  if (!body.startsWith(marker)) throw new Error("sticky comment body must start with the marker");
+  const comments = (await host.listComments(n)).map((c) => ({ id: c.id, body: c.body, user: { login: c.author } }));
+  const mine = findSticky(comments, marker, author);
+  if (mine) {
+    await host.updateComment(n, mine.id, body);
+    return { id: mine.id, created: false };
+  }
+  return { ...await host.createComment(n, body), created: true };
+}
+async function hostCommentAuthor(host, override) {
+  if (override?.trim()) return override.trim();
+  const me = await host.whoAmI();
+  if (me) return me;
+  const what = host.platform === "gitlab" ? "username" : "account uuid ({...})";
+  throw new ConfigError(`cannot tell who this token posts as (GET /user failed); pass --comment-author with its ${what}`);
+}
+async function hostWeekly(host, config, table, opts) {
+  const sinceDate = new Date(opts.now.getTime() - opts.days * 864e5).toISOString().slice(0, 10);
+  const { inputs, prByRun, warnings } = await host.weeklyRuns(sinceDate, config.maxRuns);
+  const pricing = { table, runnerMap: config.runnerMap, isPublic: false };
+  const w = weekly(inputs, pricing, sinceDate, opts.now.toISOString().slice(0, 10), config.ignoreWorkflows, prByRun);
+  w.totals.warnings.push(...warnings);
+  return { w, markdown: weeklyMarkdown(w, table, opts.top, host.platform) };
+}
+
 // src/run.ts
-var HELP = `${BRAND.displayName} ${BRAND.version}: what GitHub Actions costs per PR, and where it is wasted.
+var HELP = `${BRAND.displayName} ${BRAND.version}: what CI costs per pull (merge) request, and where it is wasted.
+GitHub Actions, GitLab CI and Bitbucket Pipelines.
 
 Usage:
-  ${BRAND.product} pr [--pr N] [--comment] [--budget USD]   Cost of one PR (reruns + cancelled included)
-  ${BRAND.product} weekly [--days 7] [--top 5] [--issue]    Repo summary: top workflows, rerun waste
-  ${BRAND.product} billing --org ORG [--year Y --month M]   GitHub's own per-repo Actions spend (billing usage API)
-  ${BRAND.product} prices                                   Show the price table source and date
+  ${BRAND.product} pr [--pr N] [--comment] [--budget USD]   Cost of one PR or MR (reruns + cancelled included); mr is the same
+  ${BRAND.product} weekly [--days 7] [--top 5] [--issue]    Repo summary: top workflows (pipelines), rerun waste
+  ${BRAND.product} billing --org ORG [--year Y --month M]   GitHub's own per-repo Actions spend (billing usage API; GitHub only)
+  ${BRAND.product} prices [--platform P]                    Show the price table source and date
 
 Options:
-  --repo owner/name     Default $GITHUB_REPOSITORY, else the github.com origin of this clone
-  --pr N                Default: PR from $GITHUB_EVENT_PATH
-  --comment             Create or update the sticky PR comment
-  --comment-author L    Login the comment is posted as (default: GET /user, else github-actions[bot]);
-                        only a comment by this login that starts with the marker is updated
+  --platform P          github, gitlab or bitbucket. Default: the CI it runs in, else the origin of this clone
+  --repo PATH           owner/name, group/project or workspace/repo. Default: the CI's own variables
+                        ($GITHUB_REPOSITORY, $CI_PROJECT_PATH, $BITBUCKET_REPO_FULL_NAME), else the origin of this clone
+  --gitlab-url URL      A self-managed GitLab (default $CI_SERVER_URL in GitLab CI, else https://gitlab.com)
+  --pr N | --mr N       Default: the PR from $GITHUB_EVENT_PATH; GitLab $CI_MERGE_REQUEST_IID or the
+                        open MR of the branch; Bitbucket $BITBUCKET_PR_ID or the open PR of the branch
+  --comment             Create or update the sticky PR comment (MR note on GitLab)
+  --comment-author L    Who the comment is posted as (default: GET /user; on GitHub else github-actions[bot];
+                        GitLab: a username, Bitbucket: an account uuid {...}); only a comment by them that
+                        starts with the marker is updated
   --budget USD          Fail (exit 1) when the PR costs more than this (list price)
   --net                 Also estimate the net cost (after included minutes) from the billing usage
                         report; needs an org owner / billing manager token
-  --issue               Open an issue with the weekly summary
+  --issue               Open an issue with the weekly summary (Bitbucket: only when the issue tracker is on)
+  --out FILE            Also write the comment or summary (Markdown) to FILE, e.g. for a CI artifact
   -c, --config <path>   Default ${BRAND.configFile} (optional)
   --prices <path>       Alternative price table JSON
   -f, --format <fmt>    text | markdown | json (default text); with json, errors are JSON too
   -h, --help | -v, --version
 
-Needs GITHUB_TOKEN (actions: read; pull-requests: write for --comment, read for weekly; issues: write for --issue).
+GitHub: GITHUB_TOKEN (actions: read; pull-requests: write for --comment, read for weekly; issues: write for --issue).
+GitLab: GITLAB_TOKEN (read_api; api for --comment and --issue).
+Bitbucket: BITBUCKET_TOKEN, an access token (pipelines and pull requests: read; pull requests:
+write for --comment), or an Atlassian API token with BITBUCKET_EMAIL.
 Docs: ${BRAND.docsUrl}`;
+function resolveRepo(v, env, cwd) {
+  if (v.platform !== void 0 && !PLATFORMS.includes(v.platform)) throw new ConfigError(`--platform must be github, gitlab or bitbucket, not "${v.platform}"`);
+  const fromEnv = repoFromEnv(env);
+  const origin = !v.repo && !fromEnv ? originRepo(cwd) : void 0;
+  const platform = v.platform ?? fromEnv?.platform ?? origin?.platform ?? "github";
+  const path = v.repo ?? (fromEnv?.platform === platform ? fromEnv.path : origin?.platform === platform ? origin.path : void 0);
+  if (!path) return void 0;
+  const glUrl = v["gitlab-url"] ?? env.GITLAB_URL ?? (env.GITLAB_CI === "true" ? env.CI_SERVER_URL : void 0);
+  const api = platform === "gitlab" ? gitlabApi(glUrl) : apiFor(platform);
+  return { platform, path: checkPath(platform, path), api };
+}
 function prFromEvent(env) {
   if (!env.GITHUB_EVENT_PATH) return void 0;
   try {
@@ -8227,7 +8874,11 @@ async function run(argv, io = {}) {
       allowPositionals: true,
       options: {
         repo: { type: "string" },
+        platform: { type: "string" },
+        "gitlab-url": { type: "string" },
         pr: { type: "string" },
+        mr: { type: "string" },
+        out: { type: "string" },
         comment: { type: "boolean" },
         "comment-author": { type: "string" },
         net: { type: "boolean" },
@@ -8253,18 +8904,30 @@ ${HELP}`);
   const { values: v, positionals } = parsed;
   if (v.help) return out(HELP), { code: 0 };
   if (v.version) return out(BRAND.version), { code: 0 };
-  const command = positionals[0] ?? "pr";
+  const command = positionals[0] === "mr" ? "pr" : positionals[0] ?? "pr";
+  if (v.mr !== void 0 && v.pr === void 0) v.pr = v.mr;
   const format = v.format ?? "text";
   if (!["text", "markdown", "json"].includes(format)) return fail(2, "--format must be text, markdown or json");
   try {
     const cwd = io.cwd ?? process.cwd();
     const config = loadConfig(resolve(cwd, v.config ?? BRAND.configFile));
-    const table = loadPriceTable(v.prices ? resolve(cwd, v.prices) : config.pricesFile ? resolve(cwd, config.pricesFile) : void 0);
+    const ref = command === "billing" ? void 0 : resolveRepo(v, env, cwd);
+    const platform = ref?.platform ?? v.platform ?? "github";
+    const table = loadPriceTable(v.prices ? resolve(cwd, v.prices) : config.pricesFile ? resolve(cwd, config.pricesFile) : void 0, platform);
+    const save = (md) => {
+      if (v.out) writeFileSync(resolve(cwd, v.out), md + "\n");
+    };
     if (command === "prices") {
       out(format === "json" ? JSON.stringify(table, null, 2) : `${table.source}
 retrieved ${table.retrieved}, effective ${table.effective}
-` + Object.entries(table.skus).map(([k, p]) => `  ${k.padEnd(22)} $${p.rate.toFixed(3)}/min  ${p.name}`).join("\n"));
+` + Object.entries(table.skus).map(([k, p]) => `  ${k.padEnd(24)} $${p.rate.toFixed(3)}/${table.unit ? table.unit.replace(/s$/, "") : "min"}  ${p.name}`).join("\n"));
       return { code: 0 };
+    }
+    if (ref && ref.platform !== "github") {
+      if (command !== "pr" && command !== "weekly") return fail(2, `unknown command "${command}" on ${ref.platform} (billing is GitHub only)
+
+${HELP}`);
+      return await runOnHost(command, ref, v, { env, fetchFn, now, config, table, format, out, err, save });
     }
     if (command === "billing") {
       if (!v.org) throw new ConfigError("billing needs --org");
@@ -8284,9 +8947,8 @@ retrieved ${table.retrieved}, effective ${table.effective}
     if (command !== "pr" && command !== "weekly") return fail(2, `unknown command "${command}"
 
 ${HELP}`);
-    const repoStr = v.repo ?? env.GITHUB_REPOSITORY ?? githubRepo(cwd);
-    const [owner, name] = (repoStr ?? "").split("/");
-    if (!owner || !name) throw new ConfigError("repository unknown: pass --repo owner/name, set GITHUB_REPOSITORY, or run it in a clone whose origin is on github.com");
+    const [owner, name] = (ref?.path ?? "").split("/");
+    if (!owner || !name) throw new ConfigError("repository unknown: pass --repo (and --platform), run it in CI, or in a clone whose origin is on github.com, gitlab.com or bitbucket.org");
     const gh = new GitHub(owner, name, env.GITHUB_TOKEN, fetchFn);
     if (command === "pr") {
       const prNumber = v.pr !== void 0 ? Number(v.pr) : prFromEvent(env);
@@ -8314,6 +8976,7 @@ ${HELP}`);
           err(`warning: could not post the PR comment: ${outcome.commentError}`);
         }
       }
+      save(md);
       if (format === "json") out(JSON.stringify({ pr: prNumber, ...res.summary, overBudget: res.overBudget, budgetUsd: effectiveBudget }, null, 2));
       else if (format === "markdown") out(md);
       else out(`PR #${prNumber}: ${textSummary(res.summary)}`);
@@ -8337,6 +9000,7 @@ ${HELP}`);
         netUsd: w.totals.net ? w.totals.net.micros / 1e6 : void 0,
         markdown: md
       };
+      save(md);
       if (v.issue) {
         const issue = await gh.createIssue(`${BRAND.displayName}: week of ${w.since}`, md, [BRAND.weeklyIssueLabel]);
         outcome.issueUrl = issue.html_url;
@@ -8357,6 +9021,69 @@ ${HELP}`);
     const msg = oneLine(e.message);
     return e instanceof ConfigError ? fail(2, `config error: ${msg}`, "config") : fail(1, `error: ${msg}`);
   }
+}
+async function runOnHost(command, ref, v, c) {
+  const host = ciHost(ref, c.env, c.fetchFn, c.table);
+  const w = words(ref.platform);
+  if (v.net) c.err(`warning: --net reads GitHub's billing report; it does nothing on ${ref.platform}`);
+  if (command === "pr") {
+    const given = v.pr !== void 0 ? Number(v.pr) : void 0;
+    if (given !== void 0 && !(Number.isInteger(given) && given > 0)) throw new ConfigError(`--pr must be a ${w.pr} number`);
+    const n = await changeNumber(host, given, c.env);
+    if (!n) throw new ConfigError(`${w.pr} number unknown: pass --pr N (no ${w.pr} for this pipeline)`);
+    const budget = v.budget !== void 0 ? Number(v.budget) : void 0;
+    if (budget !== void 0 && !(budget >= 0)) throw new ConfigError("--budget must be a number of USD");
+    const res = await hostPrCost(host, n, c.config, c.table, budget, c.now);
+    const effectiveBudget = budget ?? c.config.budgetUsd;
+    const outcome2 = {
+      code: 0,
+      platform: ref.platform,
+      costUsd: res.summary.totalMicros / 1e6,
+      wasteUsd: (res.summary.byBucket.rerun.micros + res.summary.byBucket.cancelled.micros) / 1e6,
+      overBudget: res.overBudget,
+      markdown: res.markdown
+    };
+    if (v.comment) {
+      try {
+        const author = await hostCommentAuthor(host, typeof v["comment-author"] === "string" ? v["comment-author"] : void 0);
+        outcome2.commentId = (await upsertHostComment(host, n, res.markdown, author)).id;
+      } catch (e) {
+        outcome2.commentError = oneLine(e.message).slice(0, 300);
+        c.err(`warning: could not post the ${w.pr} comment: ${outcome2.commentError}`);
+      }
+    }
+    c.save(res.markdown);
+    if (c.format === "json") c.out(JSON.stringify({ platform: ref.platform, pr: n, ...res.summary, overBudget: res.overBudget, budgetUsd: effectiveBudget }, null, 2));
+    else if (c.format === "markdown") c.out(res.markdown);
+    else c.out(`${w.pr} ${w.ref}${n}: ${textSummary(res.summary)}`);
+    if (res.overBudget) {
+      c.err(`${w.pr} ${w.ref}${n} CI cost ${usd(res.summary.totalMicros)} is over the $${effectiveBudget.toFixed(2)} budget`);
+      outcome2.code = 1;
+    }
+    return outcome2;
+  }
+  const days = Number(v.days ?? c.config.weekly.days);
+  const top = Number(v.top ?? c.config.weekly.top);
+  const { w: week, markdown } = await hostWeekly(host, c.config, c.table, { days, now: c.now, top });
+  const outcome = { code: 0, platform: ref.platform, costUsd: week.totals.totalMicros / 1e6, wasteUsd: week.totals.byBucket.rerun.micros / 1e6, markdown };
+  if (v.issue) {
+    const issue = await host.createIssue(`${BRAND.displayName}: week of ${week.since}`, markdown, BRAND.weeklyIssueLabel);
+    if ("url" in issue) outcome.issueUrl = issue.url;
+    else {
+      outcome.issueSkipped = issue.skipped;
+      c.err(`note: ${issue.skipped}; the summary is in this log${v.out ? ` and in ${String(v.out)}` : ""}`);
+    }
+  }
+  c.save(markdown);
+  if (c.format === "json") c.out(JSON.stringify({ platform: ref.platform, ...week, workflows: week.workflows.slice(0, top) }, null, 2));
+  else if (c.format === "markdown") c.out(markdown);
+  else {
+    c.out(`${week.since}..${week.until}: ${textSummary(week.totals).split("\n")[0]}`);
+    week.workflows.slice(0, top).forEach((x, i) => c.out(`  ${i + 1}. ${usd(x.micros).padStart(8)}  ${oneLine(x.workflow)} (${plural(x.runs, "run")}, retried-job waste ${usd(x.rerunMicros)})`));
+    week.prs.slice(0, top).forEach((p) => c.out(`  ${w.pr} ${w.ref}${p.number}: ${usd(p.micros)} over ${plural(p.runs, "run")}`));
+    for (const warn of week.totals.warnings) c.out(`warning: ${oneLine(warn)}`);
+  }
+  return outcome;
 }
 
 // src/action.ts

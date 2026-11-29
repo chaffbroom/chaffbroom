@@ -1,0 +1,36 @@
+{
+  "$comment": "Bitbucket Pipelines on Atlassian's cloud runners. Bitbucket counts build minutes: step time x the step's size (1x, 2x, 4x, ...). Each step's build_seconds_used, as the Pipelines API reports it, is taken as is. Dollars are those minutes at the pay-as-you-go price, which you pay only once the workspace's monthly allowance is used up.",
+  "platform": "bitbucket",
+  "unit": "build minutes",
+  "source": "https://support.atlassian.com/bitbucket-cloud/docs/global-options/",
+  "priceSource": "https://www.atlassian.com/licensing/bitbucket",
+  "retrieved": "2026-11-29",
+  "effective": "2026-11-29",
+  "currency": "USD",
+  "rounding": "per step, Bitbucket's own build_seconds_used / 60",
+  "footnote": "Build minutes are each step's build_seconds_used from the Pipelines API (step time x size: 1x, 2x, 4x, 8x, ... 32x). Dollars are those minutes at Atlassian's pay-as-you-go price of $10 per 1,000 additional build minutes (atlassian.com/licensing/bitbucket, retrieved 2026-11-29; for annual plans from 3 Dec 2026); you pay it only after the workspace's monthly allowance (50 Free, 2,500 Standard, 3,500 Premium) is used up, so this is what the PR would cost at the margin, not your bill. Steps on self-hosted runners use no build minutes and count $0.",
+  "selfHosted": {
+    "rate": 0,
+    "note": "Steps on self-hosted runners use no build minutes: counted at $0 (step minutes shown)."
+  },
+  "includedMinutes": "Not deducted: 50 (Free), 2,500 (Standard), 3,500 (Premium) build minutes per month.",
+  "skus": {
+    "bitbucket_1x":  { "rate": 0.01, "factor": 1,  "name": "Bitbucket cloud runner 1x (4 GB)" },
+    "bitbucket_2x":  { "rate": 0.01, "factor": 2,  "name": "Bitbucket cloud runner 2x (8 GB)" },
+    "bitbucket_4x":  { "rate": 0.01, "factor": 4,  "name": "Bitbucket cloud runner 4x (16 GB)" },
+    "bitbucket_8x":  { "rate": 0.01, "factor": 8,  "name": "Bitbucket cloud runner 8x (32 GB)" },
+    "bitbucket_16x": { "rate": 0.01, "factor": 16, "name": "Bitbucket cloud runner 16x (64 GB)" },
+    "bitbucket_24x": { "rate": 0.01, "factor": 24, "name": "Bitbucket cloud runner 24x (96 GB)" },
+    "bitbucket_32x": { "rate": 0.01, "factor": 32, "name": "Bitbucket cloud runner 32x (128 GB)" }
+  },
+  "labelsSource": "The step's size, read as build_seconds_used / step duration and rounded to the nearest size; it only names the row, the minutes are Bitbucket's own.",
+  "labels": {
+    "1x": "bitbucket_1x",
+    "2x": "bitbucket_2x",
+    "4x": "bitbucket_4x",
+    "8x": "bitbucket_8x",
+    "16x": "bitbucket_16x",
+    "24x": "bitbucket_24x",
+    "32x": "bitbucket_32x"
+  }
+}

@@ -64,7 +64,7 @@ export function costJobs(input: RunInput, pricing: PricingContext): JobCost[] {
   return jobs.map((j) => {
     const runner = priceRunner(j, pricing);
     const completed = j.status === 'completed';
-    const minutes = completed ? billableMinutes(j) : 0;
+    const minutes = completed ? (j.minutes_override ?? billableMinutes(j)) : 0;
     let bucket: Bucket;
     if (!completed) bucket = 'in-progress';
     else if (j.run_attempt < (latestAttemptByName.get(j.name) ?? j.run_attempt) && minutes > 0) bucket = 'rerun';
@@ -81,7 +81,7 @@ export function costJobs(input: RunInput, pricing: PricingContext): JobCost[] {
       conclusion: j.conclusion,
       bucket,
       minutes,
-      micros: minutes * runner.microsPerMinute,
+      micros: Math.round(minutes * runner.microsPerMinute),
       runner,
     };
   });
@@ -118,6 +118,10 @@ export interface CostSummary {
   bySku: { sku: string; minutes: number; micros: number }[];
   warnings: string[];
   cache?: CacheInfo;
+  /** Minutes on the platform's hosted runners (GitLab compute minutes, Bitbucket build minutes, GitHub job minutes). */
+  hostedMinutes: number;
+  /** Minutes on runners of your own (self-hosted, or priced by runner_map). */
+  ownMinutes: number;
   /** Only with --net: an estimate of what GitHub actually bills after included minutes/discounts. */
   net?: NetEstimate;
 }
@@ -153,6 +157,8 @@ export function summarize(inputs: RunInput[], pricing: PricingContext, ignoreWor
     jobs: [],
     bySku: [],
     warnings: [],
+    hostedMinutes: 0,
+    ownMinutes: 0,
   };
   const lines = new Map<string, JobLine>();
   const skus = new Map<string, { sku: string; minutes: number; micros: number }>();
@@ -171,6 +177,8 @@ export function summarize(inputs: RunInput[], pricing: PricingContext, ignoreWor
       b.jobs++;
       s.minutes += j.minutes;
       s.totalMicros += j.micros;
+      if (j.runner.kind === 'hosted') s.hostedMinutes += j.minutes;
+      else s.ownMinutes += j.minutes;
       if (j.runner.kind === 'unknown' && j.minutes > 0) unknownLabels.add(j.runner.label || '(none)');
       if (j.runner.unverified && j.minutes > 0) unverifiedLabels.add(`${j.runner.label} -> ${j.runner.sku}`);
 

@@ -16,6 +16,8 @@ import tollbookPrTemplate from '../templates/tollbook-pr.yml';
 import tollbookWeeklyTemplate from '../templates/tollbook-weekly.yml';
 import winnowTemplate from '../templates/winnow.yml';
 import { BRAND } from './brand.js';
+import { originRepo } from '../../tollbook/src/hosts.js';
+import { bitbucketNext, bitbucketPipelines, GITLAB_CI_NEW, GITLAB_FILE, gitlabIncludes, gitlabNext, type Platform } from './platforms.js';
 
 export interface InitIO {
   cwd?: string;
@@ -32,11 +34,14 @@ export const PROVIDER_SECRETS: Record<ProviderId, { label: string; secret: strin
   railway: { label: 'Railway', secret: 'RAILWAY_TOKEN', input: 'railway-token' },
   cloudflare_pages: { label: 'Cloudflare Pages', secret: 'CLOUDFLARE_API_TOKEN', input: 'cloudflare-api-token' },
   cloudflare_workers: { label: 'Cloudflare Workers', secret: 'CLOUDFLARE_API_TOKEN', input: 'cloudflare-api-token' },
+  // GitLab only: the project's own GitLab token (api scope), which the GitLab jobs have anyway.
+  gitlab_environments: { label: 'GitLab environments', secret: 'GITLAB_TOKEN', input: '' },
 };
 
-export const INIT_HELP = `${BRAND.bin} init: write the GitHub workflows for ${BRAND.winnow.displayName} and ${BRAND.tollbook.displayName}.
+export const INIT_HELP = `${BRAND.bin} init: write the CI setup for ${BRAND.winnow.displayName} and ${BRAND.tollbook.displayName}
+(GitHub workflows, GitLab CI includes or Bitbucket Pipelines steps).
 
-Usage: ${BRAND.bin} init [--yes | --dry-run] [options]
+Usage: ${BRAND.bin} init [--yes | --dry-run] [--platform github|gitlab|bitbucket] [options]
 
 It shows the files it would write and writes nothing until you add --yes. It never asks for
 or writes a secret: it prints the \`gh secret set\` lines for the provider tokens.
@@ -46,6 +51,8 @@ or writes a secret: it prints the \`gh secret set\` lines for the provider token
   -p, --provider ID      Preview providers for Winnow (repeatable or comma-separated):
                          ${PROVIDER_IDS.join(', ')}.
                          Default: what the repository shows (vercel.json, fly.toml, ...)
+      --platform P       github, gitlab or bitbucket. Default: the origin remote's host, else
+                         .gitlab-ci.yml or bitbucket-pipelines.yml if there is one, else github
       --only TOOL        Only winnow or only tollbook
       --pr-workflow NAME Workflow whose runs Tollbook costs (repeatable). Default: every
                          workflow in .github/workflows that runs on pull_request
@@ -53,8 +60,10 @@ or writes a secret: it prints the \`gh secret set\` lines for the provider token
       --force            Overwrite files that exist and differ
   -h, --help
 
-Files: ${BRAND.winnow.configFile}, .github/workflows/winnow.yml, .github/workflows/tollbook-pr.yml,
-.github/workflows/tollbook-weekly.yml. Exit codes: 0 ok, 2 usage error.`;
+Files: ${BRAND.winnow.configFile}, and on GitHub .github/workflows/winnow.yml, tollbook-pr.yml and
+tollbook-weekly.yml; on GitLab ${GITLAB_FILE} (and .gitlab-ci.yml when there is none); on
+Bitbucket bitbucket-pipelines.yml when there is none (else the steps are printed to merge).
+Exit codes: 0 ok, 2 usage error.`;
 
 interface Planned {
   path: string;
@@ -138,15 +147,25 @@ export function scanPrWorkflows(dir: string): { names: string[]; skipped: string
 
 export { githubRepo };
 
-/** The example Winnow config with only the chosen providers' blocks. */
-export function winnowConfig(providers: ProviderId[], repo?: string): string {
+/** The example Winnow config with only the chosen providers' blocks, for the repository's host. */
+export function winnowConfig(providers: ProviderId[], repo?: string, platform: Platform = 'github'): string {
   const lines = winnowConfigExample.split('\n');
   const start = lines.findIndex((l) => l === 'providers:');
   const head = lines.slice(0, start + 1);
   head[0] = `# Written by \`npx ${BRAND.npmName} init\`. Fill in the ids below, then check with \`npx ${BRAND.npmName} winnow plan\`.`;
-  if (repo) {
+  if (repo && platform === 'github') {
     const i = head.findIndex((l) => /^  repo: /.test(l));
     if (i >= 0) head[i] = (head[i] as string).replace(/repo: \S+/, `repo: ${repo}`);
+  }
+  if (platform !== 'github') {
+    // Only this host's repository block; the CI's own variables fill it in when it is left out.
+    const g = head.findIndex((l) => l === 'github:');
+    const end = head.findIndex((l, i) => i > g && l.trim() === '');
+    const block =
+      platform === 'gitlab'
+        ? ['gitlab:', `  project: ${repo ?? 'your-group/your-project'}        # defaults to $CI_PROJECT_PATH in GitLab CI; url: for a self-managed server`]
+        : ['bitbucket:', `  repo: ${repo ?? 'your-workspace/your-repo'}        # defaults to $BITBUCKET_REPO_FULL_NAME in Bitbucket Pipelines`];
+    if (g >= 0) head.splice(g, (end > g ? end : g + 1) - g, ...block);
   }
   const blocks: string[][] = [];
   let current: { id: string; lines: string[] } | undefined;
@@ -206,6 +225,7 @@ export async function init(argv: string[], io: InitIO = {}): Promise<number> {
         'dry-run': { type: 'boolean' },
         provider: { type: 'string', short: 'p', multiple: true },
         only: { type: 'string' },
+        platform: { type: 'string' },
         'pr-workflow': { type: 'string', multiple: true },
         dir: { type: 'string' },
         force: { type: 'boolean' },
@@ -237,7 +257,17 @@ export async function init(argv: string[], io: InitIO = {}): Promise<number> {
   const doTollbook = v.only !== 'winnow';
   const write = Boolean(v.yes) && !v['dry-run'];
   const force = Boolean(v.force);
-  const repo = githubRepo(dir);
+  if (v.platform !== undefined && !['github', 'gitlab', 'bitbucket'].includes(v.platform)) {
+    err(`${BRAND.bin} init: --platform takes github, gitlab or bitbucket, not "${v.platform}"`);
+    return 2;
+  }
+  const origin = originRepo(dir);
+  const platform: Platform =
+    (v.platform as Platform | undefined) ??
+    origin?.platform ??
+    (existsSync(join(dir, '.gitlab-ci.yml')) ? 'gitlab' : existsSync(join(dir, 'bitbucket-pipelines.yml')) ? 'bitbucket' : 'github');
+  const repo = platform === 'github' ? githubRepo(dir) : origin?.platform === platform ? origin.path : undefined;
+  if (platform !== 'github') return initOther(platform, { dir, repo, asked: asked as ProviderId[], doWinnow, doTollbook, write, force, argv, out, err });
 
   out(`${BRAND.bin} init: ${dir}${repo ? ` (${repo})` : ''}`);
   if (!existsSync(join(dir, '.git'))) out('note: this is not the root of a git repository; the files go here anyway.');
@@ -334,4 +364,105 @@ export async function init(argv: string[], io: InitIO = {}): Promise<number> {
   }
   out(`Docs: ${BRAND.winnow.docsUrl}  ${BRAND.tollbook.docsUrl}`);
   return 0;
+}
+
+interface OtherOpts {
+  dir: string;
+  repo?: string;
+  asked: ProviderId[];
+  doWinnow: boolean;
+  doTollbook: boolean;
+  write: boolean;
+  force: boolean;
+  argv: string[];
+  out: (s: string) => void;
+  err: (s: string) => void;
+}
+
+/** `init` for GitLab CI and Bitbucket Pipelines: the same show-first, write-with---yes flow. */
+function initOther(platform: 'gitlab' | 'bitbucket', o: OtherOpts): number {
+  const { dir, repo, out, err } = o;
+  out(`${BRAND.bin} init: ${dir}${repo ? ` (${repo})` : ''}, ${platform === 'gitlab' ? 'GitLab CI' : 'Bitbucket Pipelines'}`);
+  if (!existsSync(join(dir, '.git'))) out('note: this is not the root of a git repository; the files go here anyway.');
+  let providers: ProviderId[] = [];
+  if (o.doWinnow) {
+    if (o.asked.length) providers = [...new Set(o.asked)];
+    else {
+      const found = detectProviders(dir);
+      if (platform === 'gitlab' && /environment:[\s\S]*?on_stop:/.test(readText(join(dir, '.gitlab-ci.yml')))) found.push({ id: 'gitlab_environments', why: '.gitlab-ci.yml' });
+      providers = found.map((f) => f.id);
+      if (found.length) out(`Preview providers found: ${found.map((f) => `${f.id} (${f.why})`).join(', ')}`);
+    }
+    if (platform === 'bitbucket' && providers.includes('gitlab_environments')) {
+      err(`${BRAND.bin} init: gitlab_environments is for GitLab projects`);
+      return 2;
+    }
+    if (!providers.length) {
+      out(`Winnow: no preview provider found; name yours with --provider (${PROVIDER_IDS.join(', ')}). Winnow is skipped for now.`);
+    }
+  }
+  const winnow = o.doWinnow && providers.length > 0;
+  const files: Planned[] = [];
+  if (winnow) files.push(plan(dir, BRAND.winnow.configFile, winnowConfig(providers, repo, platform), o.force));
+  let hasCi = false;
+  if (platform === 'gitlab') {
+    files.push(plan(dir, GITLAB_FILE, gitlabIncludes({ winnow, tollbook: o.doTollbook }), o.force));
+    hasCi = existsSync(join(dir, '.gitlab-ci.yml'));
+    if (!hasCi) files.push(plan(dir, '.gitlab-ci.yml', GITLAB_CI_NEW, o.force));
+  } else {
+    hasCi = existsSync(join(dir, 'bitbucket-pipelines.yml'));
+    if (!hasCi) files.push(plan(dir, 'bitbucket-pipelines.yml', bitbucketPipelines(), o.force));
+  }
+
+  out('');
+  out('Files:');
+  const label = { create: 'create   ', unchanged: 'unchanged', overwrite: 'overwrite', keep: 'keep     ', refuse: 'REFUSE   ' };
+  for (const f of files) out(`  ${label[f.status]} ${f.path}${f.status === 'keep' ? '   (exists and differs; --force overwrites it)' : f.status === 'refuse' ? '   (a symlink or not a plain file on this path; not written)' : ''}`);
+  if (hasCi) out(`  keep      ${platform === 'gitlab' ? '.gitlab-ci.yml' : 'bitbucket-pipelines.yml'}   (yours: never changed; what to add is below)`);
+  const refused = files.filter((f) => f.status === 'refuse');
+  if (refused.length) {
+    err(`${BRAND.bin} init: refusing to write through a symlink or non-file path: ${refused.map((f) => f.path).join(', ')}. Nothing was written.`);
+    return 1;
+  }
+  const changes = files.filter((f) => f.status === 'create' || f.status === 'overwrite');
+  if (!o.write) {
+    for (const f of changes) {
+      out('');
+      out(`--- ${f.path}`);
+      out(f.content.replace(/\n$/, ''));
+    }
+    out('');
+    out(o.argv.includes('--dry-run') ? 'Dry run: nothing was written.' : `Nothing written yet. To write ${changes.length === 1 ? 'this file' : 'these files'}: npx ${BRAND.npmName} init --yes${o.argv.filter((a) => a !== '--yes' && a !== '-y').map((a) => ` ${a}`).join('')}`);
+  } else {
+    for (const f of changes) {
+      try {
+        safeWrite(dir, f.path, f.content, f.status === 'overwrite');
+      } catch (e) {
+        err(`${BRAND.bin} init: ${(e as Error).message}`);
+        return 1;
+      }
+      out(`wrote ${f.path}`);
+    }
+    if (!changes.length) out('Nothing to write.');
+  }
+  if (platform === 'bitbucket' && hasCi) {
+    out('');
+    out('--- to merge into bitbucket-pipelines.yml');
+    out(bitbucketPipelines().replace(/\n$/, ''));
+  }
+  const secrets = [...new Set(providers.map((p) => PROVIDER_SECRETS[p].secret))];
+  out('');
+  out('Next:');
+  const next = platform === 'gitlab' ? gitlabNext({ repo, secrets, winnow, tollbook: o.doTollbook, hasCi }) : bitbucketNext({ secrets, winnow, tollbook: o.doTollbook, hasPipelines: hasCi });
+  for (const l of next) out(l);
+  out(`The jobs run ${BRAND.npmName}@${BRAND.version} from npm (npx); nothing calls a server of ours. Docs: ${BRAND.repoUrl}/tree/main/${platform}#readme`);
+  return 0;
+}
+
+function readText(path: string): string {
+  try {
+    return readFileSync(path, 'utf8');
+  } catch {
+    return '';
+  }
 }

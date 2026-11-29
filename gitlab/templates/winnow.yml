@@ -1,0 +1,43 @@
+# Chaffbroom Winnow for GitLab CI: deletes preview environments whose merge request is merged,
+# closed or missing, or that are past their TTL (rules in .winnow.yml). Plan mode lists and
+# deletes nothing; set mode: apply when the plan looks right.
+# Runs in scheduled pipelines whose schedule description contains "winnow", from Build >
+# Pipelines > Run pipeline, and (on_default_branch: true) after each merge into the default
+# branch. Needs a masked CI/CD variable GITLAB_TOKEN (read_api; api for gitlab_environments)
+# and each preview provider's token (NEON_API_KEY, VERCEL_TOKEN, ...).
+spec:
+  inputs:
+    stage:
+      default: test
+      description: The stage of the job (one your pipeline has).
+    mode:
+      default: plan
+      options: [plan, apply]
+    max_deletes:
+      default: "50"
+    on_default_branch:
+      type: boolean
+      default: false
+      description: Also sweep after each push to the default branch (a merged MR).
+    image:
+      default: node:22-alpine
+    command:
+      default: "npx --yes chaffbroom@0.4.1"
+---
+chaffbroom-winnow:
+  stage: $[[ inputs.stage ]]
+  image: $[[ inputs.image ]]
+  resource_group: chaffbroom-winnow
+  variables:
+    GIT_DEPTH: "1"
+    WINNOW_MODE: $[[ inputs.mode ]]
+    WINNOW_ON_DEFAULT_BRANCH: "$[[ inputs.on_default_branch ]]"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /winnow/i
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: manual
+      allow_failure: true
+    - if: $WINNOW_ON_DEFAULT_BRANCH == "true" && $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - if [ "$WINNOW_MODE" = "apply" ]; then set -- apply --yes; else set -- plan; fi
+    - $[[ inputs.command ]] winnow "$@" --max-deletes "$[[ inputs.max_deletes ]]"

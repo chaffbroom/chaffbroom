@@ -1,0 +1,11 @@
+{
+  "pagelen": 100,
+  "values": [
+    { "uuid": "{s-1}", "name": "build", "run_number": 1, "state": { "name": "COMPLETED", "result": { "name": "SUCCESSFUL" } }, "started_on": "2026-11-28T10:00:00Z", "completed_on": "2026-11-28T10:00:34Z", "duration_in_seconds": 34, "build_seconds_used": 33 },
+    { "uuid": "{s-2}", "name": "build 2x", "run_number": 1, "state": { "name": "COMPLETED", "result": { "name": "SUCCESSFUL" } }, "started_on": "2026-11-28T10:01:00Z", "completed_on": "2026-11-28T10:01:34Z", "duration_in_seconds": 34, "build_seconds_used": 66 },
+    { "uuid": "{s-3}", "name": "integration", "run_number": 1, "state": { "name": "COMPLETED", "result": { "name": "FAILED" } }, "started_on": "2026-11-28T10:02:00Z", "completed_on": "2026-11-28T10:04:00Z", "duration_in_seconds": 120, "build_seconds_used": 120 },
+    { "uuid": "{s-4}", "name": "integration", "run_number": 2, "state": { "name": "COMPLETED", "result": { "name": "SUCCESSFUL" } }, "started_on": "2026-11-28T10:05:00Z", "completed_on": "2026-11-28T10:06:00Z", "duration_in_seconds": 60, "build_seconds_used": 60 },
+    { "uuid": "{s-5}", "name": "on our runner", "run_number": 1, "state": { "name": "COMPLETED", "result": { "name": "SUCCESSFUL" } }, "started_on": "2026-11-28T10:06:00Z", "completed_on": "2026-11-28T10:16:00Z", "duration_in_seconds": 600, "build_seconds_used": 0 },
+    { "uuid": "{s-self}", "name": "Chaffbroom Tollbook", "run_number": 1, "state": { "name": "IN_PROGRESS" }, "started_on": "2026-11-28T10:17:00Z", "completed_on": null, "duration_in_seconds": 3, "build_seconds_used": 0 }
+  ]
+}

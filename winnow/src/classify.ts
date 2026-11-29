@@ -1,11 +1,12 @@
 import type { ProviderSettings } from './config.js';
-import type { GitHubPrs } from './github.js';
-import type { OrphanReason, PreviewResource, PrInfo, Provider, Verdict } from './types.js';
+import { TERMS } from './hosts.js';
+import type { OrphanReason, PreviewResource, PrInfo, PrSource, Provider, Verdict } from './types.js';
 
 export interface ClassifyContext {
   settings: ProviderSettings;
   provider: Provider;
-  github: GitHubPrs | null;
+  /** The pull (merge) request lookups of the repository's host; null without a repository. */
+  github: PrSource | null;
   protect: string[];
   now: Date;
 }
@@ -50,7 +51,7 @@ type Found =
 async function findPr(
   resource: PreviewResource,
   settings: ProviderSettings,
-  github: GitHubPrs,
+  github: PrSource,
   branch: string | undefined,
   label: string | undefined,
 ): Promise<Found> {
@@ -123,7 +124,7 @@ export async function classify(resource: PreviewResource, ctx: ClassifyContext):
     } else {
       const found = await findPr(resource, settings, ctx.github, branch, label);
       if (found.kind === 'failed') {
-        return { ...base, unverified: false, note: `PR lookup failed (${found.error}); kept` };
+        return { ...base, unverified: false, note: `${TERMS[ctx.github.platform].pr} lookup failed (${found.error}); kept` };
       }
       if (found.kind === 'number-404') {
         prNumber = found.prNumber;
@@ -152,12 +153,13 @@ export async function classify(resource: PreviewResource, ctx: ClassifyContext):
   if (settings.ttlMs !== null && ageMs !== null && ageMs > settings.ttlMs) reasons.push('ttl-expired');
 
   const verdict: Verdict = { ...base, reasons, orphan: reasons.length > 0, pr, prNumber: pr?.number ?? prNumber, ...(unverified ? { unverified } : {}) };
-  if (!verdict.orphan) return unverified ? { ...verdict, note: 'PR state unverified (no repo access with this token); kept' } : verdict;
+  if (!verdict.orphan) return unverified ? { ...verdict, note: `${TERMS[ctx.github?.platform ?? 'github'].pr} state unverified (no repo access with this token); kept` } : verdict;
 
   const prRule = reasons.some((r) => r === 'pr-merged' || r === 'pr-closed' || r === 'pr-missing');
   if (!prRule && reasons.includes('ttl-expired') && hasMapping && !prSettled && !settings.reapOpen && !(branchMiss && settings.reapUnmapped)) {
-    const note = pr?.state === 'open' ? `PR #${pr.number} is open` : branchMiss ? 'no PR found for the branch' : 'PR state unknown (no GitHub access)';
-    return { ...verdict, action: 'keep', note: `${note}; TTL does not delete open-PR previews (set reap_open: true)` };
+    const t = TERMS[ctx.github?.platform ?? 'github'];
+    const note = pr?.state === 'open' ? `${t.pr} ${t.ref}${pr.number} is open` : branchMiss ? `no ${t.pr} found for the branch` : `${t.pr} state unknown (no ${t.label} access)`;
+    return { ...verdict, action: 'keep', note: `${note}; TTL does not delete open-${t.pr} previews (set reap_open: true)` };
   }
   const deletable = reasons.some((r) => r !== 'no-pr-mapping') || settings.reapUnmapped;
   if (!deletable) return { ...verdict, action: 'keep', note: 'unmapped; set reap_unmapped: true to delete' };

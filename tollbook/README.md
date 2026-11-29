@@ -1,6 +1,8 @@
 # Chaffbroom Tollbook
 
-What GitHub Actions costs per pull request, including reruns and cancelled runs. It posts a
+What CI costs per pull request, including reruns and cancelled runs: GitHub Actions, and GitLab
+CI ([gitlab/README.md](../gitlab/README.md): compute minutes per merge request) and Bitbucket
+Pipelines ([bitbucket/README.md](../bitbucket/README.md): build minutes per pull request). It posts a
 sticky PR comment, writes a weekly repo summary (top 5 most expensive workflows, rerun waste in
 $), and can fail a PR that goes over a budget. Library, CLI and GitHub Action. Use it from your
 coding agent:
@@ -56,6 +58,18 @@ only goes down to repository level (`repositoryName`, `sku`, `quantity`, `grossA
 `netAmount`). It cannot split cost by PR or workflow. `tollbook billing --org X` shows it per repo
 so you can check the estimates against GitHub's own numbers. It needs an org admin/billing token.
 `GET .../runs/{id}/timing` is closing down and is not used.
+
+## GitLab and Bitbucket
+
+`npx chaffbroom tollbook mr` (or `pr`) and `weekly` take `--platform gitlab|bitbucket` (in their
+CI it is found from the CI's variables). The minutes are the ones each platform counts against
+your plan: GitLab compute minutes (job duration x the runner's cost factor) and Bitbucket build
+minutes (each step's `build_seconds_used`, size included). Dollars are those minutes at the
+published price for extra minutes ($10 per 1,000 on both, retrieved 2026-11-29: tables in
+[`src/prices/`](src/prices/)), which you pay only once the plan's monthly minutes are used up: an
+estimate of the margin, and the comment says so. `billing` and `--net` are GitHub only. The
+weekly issue on Bitbucket needs the repository's issue tracker on; otherwise the summary is in the
+log and in `--out FILE`.
 
 ## Prices
 

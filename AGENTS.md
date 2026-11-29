@@ -9,9 +9,12 @@ FSL-1.1-ALv2 (`LICENSE`), and the npm package `chaffbroom` that runs both:
 
 - `winnow/`: finds and deletes orphaned preview environments (Neon, Supabase, Vercel, Fly.io,
   Railway, Cloudflare). `plan` by default; `apply --yes` deletes.
-- `tollbook/`: GitHub Actions cost per pull request, a weekly repo summary and a budget gate.
+- `tollbook/`: CI cost per pull request, a weekly repo summary and a budget gate.
 - `cli/`: the npm package. `npx chaffbroom init` writes the workflows; `npx chaffbroom winnow ...`
   and `npx chaffbroom tollbook ...` are the products' CLIs, same flags.
+- `gitlab/templates/`: GitLab CI templates (components); `bitbucket/`: Bitbucket Pipelines steps.
+  Both run the CLIs; `init --platform gitlab|bitbucket` sets them up. On GitLab a PR is a merge
+  request (`tollbook mr`, `--mr`).
 
 Everything here is free and runs with the user's own tokens. Nothing calls a server of ours.
 - Enterprise (hosted parts, support): chaffbroom@sivakoza.ai. Nothing here needs it.
@@ -27,8 +30,10 @@ Everything here is free and runs with the user's own tokens. Nothing calls a ser
   (the Marketplace repos, pinned to the commit of a release tag, as `init` writes them). `@v0`
   follows every 0.x release instead; `chaffbroom/chaffbroom/winnow@v0` and `.../tollbook@v0` run
   the same code. The workflows run only once they are on the default branch.
-- In a clone, the CLIs take the repository from the github.com `origin` when there is no
-  `--repo` or `GITHUB_REPOSITORY`.
+- In a clone, the CLIs take the repository from the `origin` (github.com, gitlab.com or
+  bitbucket.org) when there is no `--repo` or CI variable (`GITHUB_REPOSITORY`,
+  `CI_PROJECT_PATH`, `BITBUCKET_REPO_FULL_NAME`). Tokens: `GITHUB_TOKEN`, `GITLAB_TOKEN`,
+  `BITBUCKET_TOKEN` (plus `BITBUCKET_EMAIL` for an Atlassian API token).
 - `--help` on each command lists every flag. `--format json` is the machine-readable output;
   with it, an error is one JSON object on stdout too (`{"error": {"kind", "message"}, "code"}`).
 - Ready prompts: `prompts/setup.md` (set it up and try it), `prompts/winnow.md`,

@@ -9,6 +9,20 @@ export const ENDPOINTS = {
     base: 'https://api.github.com',
     docs: 'https://docs.github.com/en/rest/pulls/pulls',
   },
+  gitlab: {
+    // GET /projects/:id, GET /projects/:id/merge_requests/:iid, GET /projects/:id/merge_requests?source_branch=&state=all
+    // Environments (provider gitlab_environments): GET /projects/:id/environments?states=available,
+    // GET /projects/:id/environments/:environment_id, POST /projects/:id/environments/:environment_id/stop
+    // Checked 2026-11-29; self-managed servers: gitlab.url in the config file, or CI_SERVER_URL in GitLab CI.
+    base: 'https://gitlab.com/api/v4',
+    docs: 'https://docs.gitlab.com/api/merge_requests/',
+  },
+  bitbucket: {
+    // GET /repositories/{workspace}/{repo}, GET .../pullrequests/{id}, GET .../pullrequests?q=source.branch.name="..."&state=...
+    // Checked 2026-11-29; Bitbucket Cloud only.
+    base: 'https://api.bitbucket.org/2.0',
+    docs: 'https://developer.atlassian.com/cloud/bitbucket/rest/api-group-pullrequests/',
+  },
   neon: {
     // GET /projects/{project_id}/branches (cursor pagination), DELETE /projects/{project_id}/branches/{branch_id}
     base: 'https://console.neon.tech/api/v2',

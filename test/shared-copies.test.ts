@@ -16,6 +16,10 @@ describe('copied helpers', () => {
     expect(readFileSync(join(ROOT, 'tollbook/src/git.ts'), 'utf8')).toBe(readFileSync(join(ROOT, 'winnow/src/git.ts'), 'utf8'));
   });
 
+  it('winnow/src/hosts.ts and tollbook/src/hosts.ts are identical, and so are their http.ts', () => {
+    for (const f of ['hosts.ts', 'http.ts']) expect(readFileSync(join(ROOT, 'tollbook/src', f), 'utf8'), f).toBe(readFileSync(join(ROOT, 'winnow/src', f), 'utf8'));
+  });
+
   it('the copy behaves like the original: no HTML comments, no mentions, no table breaks', () => {
     expect(mdText('<!-- x --> @org/team | [a](b)')).toBe('&lt;\\!-- x --&gt; @\u200Borg/team \\| \\[a\\]\\(b\\)');
     expect(mdCode('a`b')).toBe('``a`b``');

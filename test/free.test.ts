@@ -11,8 +11,12 @@ import { parse } from 'yaml';
 const ROOT = join(import.meta.dirname, '..');
 
 const ALLOWED_HOSTS = new Set([
-  // GitHub: the API with the user's token, and links to its docs
-  'api.github.com', 'github.com', 'docs.github.com', 'github.blog',
+  // GitHub: the API with the user's token, and links to its docs; the GitLab templates are fetched
+  // from this public repository at a release tag (raw.githubusercontent.com), checked by SHA-256
+  'api.github.com', 'github.com', 'docs.github.com', 'github.blog', 'raw.githubusercontent.com',
+  // GitLab and Bitbucket: their APIs with the user's token, and their docs and price pages
+  'gitlab.com', 'docs.gitlab.com', 'about.gitlab.com',
+  'api.bitbucket.org', 'bitbucket.org', 'developer.atlassian.com', 'support.atlassian.com', 'www.atlassian.com',
   // the providers Winnow sweeps with the user's own tokens, and their API docs
   'console.neon.tech', 'neon.com', 'api.supabase.com', 'supabase.com', 'api.vercel.com', 'vercel.com',
   'api.machines.dev', 'docs.fly.io', 'backboard.railway.com', 'docs.railway.com', 'api.cloudflare.com', 'developers.cloudflare.com',
@@ -33,6 +37,8 @@ const CODE = [
   ...['winnow', 'tollbook'].flatMap((p) => [...files(join(ROOT, p, 'src')), ...files(join(ROOT, p, 'dist')), join(ROOT, p, 'action.yml')]),
   // the npm package: init, its templates and the bundle of both CLIs
   ...files(join(ROOT, 'cli', 'src')), ...files(join(ROOT, 'cli', 'templates')), join(ROOT, 'cli', 'dist', 'chaffbroom.js'),
+  // the GitLab CI templates and the Bitbucket Pipelines steps
+  ...files(join(ROOT, 'gitlab', 'templates')), ...files(join(ROOT, 'bitbucket')),
 ];
 
 describe('free really is free', () => {

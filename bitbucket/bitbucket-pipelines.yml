@@ -1,0 +1,63 @@
+# Chaffbroom for Bitbucket Pipelines: the steps to merge into your bitbucket-pipelines.yml.
+# Bitbucket has no remote include, so `npx chaffbroom init --platform bitbucket` writes this file
+# when the repository has no bitbucket-pipelines.yml yet, and otherwise prints the parts to merge.
+#
+# Repository variables (Repository settings > Pipelines > Repository variables, all Secured):
+#   BITBUCKET_TOKEN   a repository access token with Pull requests: Write, Pipelines: Read
+#                     (Issues: Write for the weekly issue), or an Atlassian API token together with
+#                     BITBUCKET_EMAIL (not secret), the account's email
+#   NEON_API_KEY, VERCEL_TOKEN, ...   the preview providers' tokens, for Winnow
+# Schedules (Repository settings > Pipelines > Schedules): the custom pipelines
+# chaffbroom-tollbook-weekly (weekly) and chaffbroom-winnow (daily).
+# CHAFFBROOM, a repository variable, replaces the command below (default: the npm package at the
+# version this file was written for).
+
+definitions:
+  steps:
+    # Chaffbroom Tollbook: what this PR's pipelines cost in build minutes, as one PR comment.
+    # Put it last in the pull-requests pipeline. Bitbucket stops a pipeline at its first failed
+    # step, so the comment is updated when the steps before it pass; a failed run is counted
+    # the next time. With TOLLBOOK_BUDGET (USD) set, the step fails when the PR costs more.
+    - step: &chaffbroom-tollbook
+        name: Chaffbroom Tollbook
+        image: node:22-alpine
+        clone:
+          depth: 1
+        script:
+          - set -- pr --comment --out tollbook.md
+          - if [ -n "$TOLLBOOK_BUDGET" ]; then set -- "$@" --budget "$TOLLBOOK_BUDGET"; fi
+          - ${CHAFFBROOM:-npx --yes chaffbroom@0.4.1} tollbook "$@"
+        artifacts:
+          - tollbook.md
+    # The weekly summary: in the log and as the artifact tollbook-weekly.md (an issue too when
+    # the repository's issue tracker is on).
+    - step: &chaffbroom-tollbook-weekly
+        name: Chaffbroom Tollbook weekly
+        image: node:22-alpine
+        clone:
+          depth: 1
+        script:
+          - ${CHAFFBROOM:-npx --yes chaffbroom@0.4.1} tollbook weekly --days 7 --top 5 --issue --out tollbook-weekly.md
+        artifacts:
+          - tollbook-weekly.md
+    # Chaffbroom Winnow: plan lists what it would delete and deletes nothing. Set the repository
+    # variable WINNOW_MODE to apply when the plan looks right.
+    - step: &chaffbroom-winnow
+        name: Chaffbroom Winnow
+        image: node:22-alpine
+        clone:
+          depth: 1
+        script:
+          - if [ "$WINNOW_MODE" = "apply" ]; then set -- apply --yes; else set -- plan; fi
+          - ${CHAFFBROOM:-npx --yes chaffbroom@0.4.1} winnow "$@" --max-deletes 50
+
+pipelines:
+  pull-requests:
+    '**':
+      # your PR steps first, then:
+      - step: *chaffbroom-tollbook
+  custom:
+    chaffbroom-tollbook-weekly:
+      - step: *chaffbroom-tollbook-weekly
+    chaffbroom-winnow:
+      - step: *chaffbroom-winnow

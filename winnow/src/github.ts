@@ -1,6 +1,6 @@
 import { ENDPOINTS } from './endpoints.js';
 import { HttpError, qs, requestJson, type FetchLike } from './http.js';
-import type { PrInfo } from './types.js';
+import type { PrInfo, PrSource } from './types.js';
 
 interface GhPull {
   number: number;
@@ -24,7 +24,8 @@ function toInfo(p: GhPull): PrInfo {
 }
 
 /** Looks up PR state on GitHub. Results are cached per run; one lookup per PR number or branch. */
-export class GitHubPrs {
+export class GitHubPrs implements PrSource {
+  readonly platform = 'github' as const;
   private byNumber = new Map<number, Promise<PrInfo | null>>();
   private byBranch = new Map<string, Promise<PrInfo | null>>();
   private access: Promise<boolean> | null = null;
@@ -49,6 +50,10 @@ export class GitHubPrs {
    * other outcome (401/403/404, network error) is "not verified". Without it a 404 on a PR
    * lookup proves nothing (a token without repo access gets 404 for private repos).
    */
+  get path(): string {
+    return `${this.owner}/${this.repo}`;
+  }
+
   repoAccess(): Promise<boolean> {
     this.access ??= requestJson<unknown>(this.fetchFn, `${this.base}/repos/${this.owner}/${this.repo}`, { headers: this.headers }).then(
       () => true,

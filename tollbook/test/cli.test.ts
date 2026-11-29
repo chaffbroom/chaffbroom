@@ -239,7 +239,7 @@ describe('repository from the clone', () => {
   it('with no origin it still says how to name the repository', async () => {
     const s = setup();
     expect((await run(['pr', '--pr', '42'], { ...s.io, env: {}, fetch: world().fetch })).code).toBe(2);
-    expect(s.err[0]).toMatch(/repository unknown: pass --repo owner\/name, set GITHUB_REPOSITORY, or run it in a clone/);
+    expect(s.err[0]).toMatch(/repository unknown: pass --repo/);
   });
 });
 

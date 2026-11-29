@@ -6,7 +6,12 @@ a CLI and a TypeScript library. Site: <https://chaffbroom.dev>.
 | Dir | Product | One line |
 | --- | --- | --- |
 | [`winnow/`](winnow/) | Chaffbroom Winnow | Deletes preview environments (Neon, Supabase, Vercel, Fly.io, Railway, Cloudflare) whose PR is merged, closed or missing, or that are past their TTL. A TTL never deletes an open PR's preview unless `reap_open: true`. `plan` by default, `apply --yes` to delete. |
-| [`tollbook/`](tollbook/) | Chaffbroom Tollbook | GitHub Actions cost per PR, including reruns and cancelled runs, as a sticky comment, a per-repo weekly summary and an optional budget gate. |
+| [`tollbook/`](tollbook/) | Chaffbroom Tollbook | CI cost per PR, including reruns and cancelled runs, as a sticky comment, a per-repo weekly summary and an optional budget gate. |
+
+Both run on GitHub Actions, GitLab CI ([`gitlab/`](gitlab/): CI/CD templates) and Bitbucket
+Pipelines ([`bitbucket/`](bitbucket/): steps). On GitLab a PR is a merge request; Tollbook counts
+GitLab compute minutes and Bitbucket build minutes and prices them at each one's published
+price for extra minutes, an estimate of the margin (plan-included minutes are not deducted).
 
 Both run on your own runner with your own tokens and send nothing anywhere. No account, no
 license key.
@@ -36,6 +41,18 @@ a provider without one is skipped and reported, and the exit code is 1. Tollbook
 `GITHUB_TOKEN` that can read Actions. The npm package is one bundled file with no
 dependencies ([`cli/`](cli/)); `npx chaffbroom winnow ...` and `npx chaffbroom tollbook ...`
 take the same commands and flags as each product's CLI.
+
+## GitLab and Bitbucket
+
+```sh
+npx chaffbroom init --platform gitlab      # .gitlab/chaffbroom.yml: includes of gitlab/templates at the release tag, checked by SHA-256
+npx chaffbroom init --platform bitbucket   # bitbucket-pipelines.yml steps (printed to merge when you have one)
+```
+
+`init` picks the platform from the origin remote when you leave `--platform` out. The jobs run
+`npx chaffbroom@<version>` with your `GITLAB_TOKEN` or `BITBUCKET_TOKEN`. Details, limits and
+what each number means: [gitlab/README.md](gitlab/README.md),
+[bitbucket/README.md](bitbucket/README.md).
 
 ## GitHub Actions
 

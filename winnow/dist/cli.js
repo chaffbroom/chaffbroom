@@ -7388,8 +7388,8 @@ var BRAND = {
   sourceActionRef: "chaffbroom/chaffbroom/winnow@v0",
   /** Default config file name, at the repository root. */
   configFile: ".winnow.yml",
-  version: "0.3.4",
-  userAgent: "chaffbroom-winnow/0.3.4 (+https://github.com/chaffbroom/chaffbroom/tree/main/winnow#readme)"
+  version: "0.4.1",
+  userAgent: "chaffbroom-winnow/0.4.1 (+https://github.com/chaffbroom/chaffbroom/tree/main/winnow#readme)"
 };
 
 // src/config.ts
@@ -7419,6 +7419,80 @@ function formatAge(ms) {
   return `${Math.round(ms / 864e5)}d`;
 }
 
+// src/hosts.ts
+import { execFileSync } from "node:child_process";
+var HOST_API = {
+  github: "https://api.github.com",
+  gitlab: "https://gitlab.com/api/v4",
+  bitbucket: "https://api.bitbucket.org/2.0"
+};
+var TERMS = {
+  github: { label: "GitHub", pr: "PR", ref: "#" },
+  gitlab: { label: "GitLab", pr: "MR", ref: "!" },
+  bitbucket: { label: "Bitbucket", pr: "PR", ref: "#" }
+};
+var SEGMENT = /^[A-Za-z0-9_.-]+$/;
+function checkPath(platform, path) {
+  const parts = path.split("/");
+  const ok = parts.every((p) => SEGMENT.test(p) && p !== "." && p !== "..") && (platform === "gitlab" ? parts.length >= 2 && parts.length <= 20 : parts.length === 2);
+  if (!ok) {
+    const shape = platform === "gitlab" ? '"group/project" (subgroups allowed)' : platform === "bitbucket" ? '"workspace/repo"' : '"owner/name"';
+    throw new ConfigError(`${TERMS[platform].label} repository must be ${shape}, got "${path}"`);
+  }
+  return path;
+}
+function gitlabApi(url) {
+  if (!url) return HOST_API.gitlab;
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    throw new ConfigError(`gitlab.url is not a URL: "${url}"`);
+  }
+  if (u.protocol !== "https:" || u.username || u.password || u.search || u.hash) throw new ConfigError(`gitlab.url must be a plain https URL, got "${url}"`);
+  return `${u.origin}${u.pathname.replace(/\/+$/, "")}/api/v4`;
+}
+function parseRemote(url) {
+  const m = /^(?:https:\/\/(?:[^@/]+@)?|ssh:\/\/git@|git@)(github\.com|gitlab\.com|bitbucket\.org)[:/](.+?)(?:\.git)?\/?$/.exec(url.trim());
+  if (!m) return void 0;
+  const platform = m[1] === "github.com" ? "github" : m[1] === "gitlab.com" ? "gitlab" : "bitbucket";
+  const path = m[2];
+  try {
+    return { platform, path: checkPath(platform, path) };
+  } catch {
+    return void 0;
+  }
+}
+function originRepo(dir) {
+  try {
+    const url = execFileSync("git", ["-C", dir, "config", "--get", "remote.origin.url"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    return parseRemote(url);
+  } catch {
+    return void 0;
+  }
+}
+function repoFromEnv(env) {
+  if (env.GITLAB_CI === "true" && env.CI_PROJECT_PATH) {
+    return { platform: "gitlab", path: checkPath("gitlab", env.CI_PROJECT_PATH), api: gitlabApi(env.CI_SERVER_URL) };
+  }
+  if (env.BITBUCKET_REPO_FULL_NAME) {
+    return { platform: "bitbucket", path: checkPath("bitbucket", env.BITBUCKET_REPO_FULL_NAME), api: HOST_API.bitbucket };
+  }
+  if (env.GITHUB_REPOSITORY) return { platform: "github", path: checkPath("github", env.GITHUB_REPOSITORY), api: HOST_API.github };
+  return void 0;
+}
+function apiFor(platform) {
+  return HOST_API[platform];
+}
+function authHeaders(platform, env) {
+  if (platform === "github") return env.GITHUB_TOKEN ? { authorization: `Bearer ${env.GITHUB_TOKEN}` } : {};
+  if (platform === "gitlab") return env.GITLAB_TOKEN ? { "private-token": env.GITLAB_TOKEN } : {};
+  const token = env.BITBUCKET_TOKEN;
+  if (!token) return {};
+  if (env.BITBUCKET_EMAIL) return { authorization: `Basic ${Buffer.from(`${env.BITBUCKET_EMAIL}:${token}`).toString("base64")}` };
+  return { authorization: `Bearer ${token}` };
+}
+
 // src/types.ts
 var PROVIDER_IDS = [
   "neon",
@@ -7427,7 +7501,8 @@ var PROVIDER_IDS = [
   "fly",
   "railway",
   "cloudflare_pages",
-  "cloudflare_workers"
+  "cloudflare_workers",
+  "gitlab_environments"
 ];
 
 // src/config.ts
@@ -7452,11 +7527,22 @@ function parseConfig(text, env = process.env) {
   }
   if (typeof raw !== "object" || Array.isArray(raw)) throw new ConfigError("config must be a mapping");
   if (raw.version !== void 0 && raw.version !== 1) throw new ConfigError(`unsupported config version ${raw.version}`);
-  const repoStr = raw.github?.repo ?? env.GITHUB_REPOSITORY;
+  const named = [];
+  if (raw.github?.repo !== void 0) {
+    const s = String(raw.github.repo);
+    const [owner, name, extra] = s.split("/");
+    if (!owner || !name || extra !== void 0) throw new ConfigError(`github.repo must be "owner/name", got "${s}"`);
+    named.push({ platform: "github", path: checkPath("github", s), api: apiFor("github") });
+  }
+  if (raw.gitlab?.project !== void 0) {
+    named.push({ platform: "gitlab", path: checkPath("gitlab", String(raw.gitlab.project)), api: gitlabApi(raw.gitlab.url ? String(raw.gitlab.url) : void 0) });
+  } else if (raw.gitlab?.url !== void 0) throw new ConfigError("gitlab.url needs gitlab.project");
+  if (raw.bitbucket?.repo !== void 0) named.push({ platform: "bitbucket", path: checkPath("bitbucket", String(raw.bitbucket.repo)), api: apiFor("bitbucket") });
+  if (named.length > 1) throw new ConfigError("name one repository: github.repo, gitlab.project or bitbucket.repo, not more than one");
+  const host = named[0] ?? repoFromEnv(env);
   let repo;
-  if (repoStr) {
-    const [owner, name] = repoStr.split("/");
-    if (!owner || !name) throw new ConfigError(`github.repo must be "owner/name", got "${repoStr}"`);
+  if (host?.platform === "github") {
+    const [owner, name] = host.path.split("/");
     repo = { owner, name };
   }
   const defaults = raw.defaults ?? {};
@@ -7486,7 +7572,7 @@ function parseConfig(text, env = process.env) {
     }
   }
   const protect = Array.isArray(raw.protect) ? raw.protect.map(String) : [];
-  return { repo, protect, providers };
+  return { repo, host, protect, providers };
 }
 async function loadConfig(path, env = process.env) {
   let text;
@@ -7506,17 +7592,6 @@ function requireEnv(env, name, provider) {
   const v = env[name];
   if (!v) throw new MissingTokenError(`environment variable ${name} is not set (${provider} skipped; the other providers still ran)`);
   return v;
-}
-
-// src/git.ts
-import { execFileSync } from "node:child_process";
-function githubRepo(dir) {
-  try {
-    const url = execFileSync("git", ["-C", dir, "config", "--get", "remote.origin.url"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-    return /github\.com[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(url)?.[1];
-  } catch {
-    return void 0;
-  }
 }
 
 // src/markdown.ts
@@ -7601,7 +7676,7 @@ async function classify(resource, ctx) {
     } else {
       const found = await findPr(resource, settings, ctx.github, branch, label);
       if (found.kind === "failed") {
-        return { ...base, unverified: false, note: `PR lookup failed (${found.error}); kept` };
+        return { ...base, unverified: false, note: `${TERMS[ctx.github.platform].pr} lookup failed (${found.error}); kept` };
       }
       if (found.kind === "number-404") {
         prNumber = found.prNumber;
@@ -7626,11 +7701,12 @@ async function classify(resource, ctx) {
   if (!hasMapping) reasons.push("no-pr-mapping");
   if (settings.ttlMs !== null && ageMs !== null && ageMs > settings.ttlMs) reasons.push("ttl-expired");
   const verdict = { ...base, reasons, orphan: reasons.length > 0, pr, prNumber: pr?.number ?? prNumber, ...unverified ? { unverified } : {} };
-  if (!verdict.orphan) return unverified ? { ...verdict, note: "PR state unverified (no repo access with this token); kept" } : verdict;
+  if (!verdict.orphan) return unverified ? { ...verdict, note: `${TERMS[ctx.github?.platform ?? "github"].pr} state unverified (no repo access with this token); kept` } : verdict;
   const prRule = reasons.some((r) => r === "pr-merged" || r === "pr-closed" || r === "pr-missing");
   if (!prRule && reasons.includes("ttl-expired") && hasMapping && !prSettled && !settings.reapOpen && !(branchMiss && settings.reapUnmapped)) {
-    const note = pr?.state === "open" ? `PR #${pr.number} is open` : branchMiss ? "no PR found for the branch" : "PR state unknown (no GitHub access)";
-    return { ...verdict, action: "keep", note: `${note}; TTL does not delete open-PR previews (set reap_open: true)` };
+    const t = TERMS[ctx.github?.platform ?? "github"];
+    const note = pr?.state === "open" ? `${t.pr} ${t.ref}${pr.number} is open` : branchMiss ? `no ${t.pr} found for the branch` : `${t.pr} state unknown (no ${t.label} access)`;
+    return { ...verdict, action: "keep", note: `${note}; TTL does not delete open-${t.pr} previews (set reap_open: true)` };
   }
   const deletable = reasons.some((r) => r !== "no-pr-mapping") || settings.reapUnmapped;
   if (!deletable) return { ...verdict, action: "keep", note: "unmapped; set reap_unmapped: true to delete" };
@@ -7638,11 +7714,145 @@ async function classify(resource, ctx) {
   return { ...verdict, action: "delete" };
 }
 
+// src/http.ts
+var HttpError = class extends Error {
+  constructor(status, url, method, body) {
+    super(`${method} ${redact(url)} -> HTTP ${status}${body ? `: ${body.slice(0, 300)}` : ""}`);
+    this.status = status;
+    this.url = url;
+    this.method = method;
+    this.body = body;
+    this.name = "HttpError";
+  }
+  status;
+  url;
+  method;
+  body;
+};
+function redact(url) {
+  return url.replace(/(token|key)=[^&]+/gi, "$1=***");
+}
+async function requestJson(fetchFn, url, opts = {}) {
+  const method = opts.method ?? "GET";
+  const headers = {
+    accept: "application/json",
+    "user-agent": BRAND.userAgent,
+    ...opts.headers
+  };
+  let body;
+  if (opts.body !== void 0) {
+    headers["content-type"] = "application/json";
+    body = JSON.stringify(opts.body);
+  }
+  const res = await fetchFn(url, { method, headers, body, ...opts.redirect ? { redirect: opts.redirect } : {} });
+  const text = await res.text();
+  if (!res.ok) throw new HttpError(res.status, url, method, text);
+  if (!text) return void 0;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+function qs(params) {
+  const sp = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== void 0 && v !== null && v !== "") sp.set(k, String(v));
+  const s = sp.toString();
+  return s ? `?${s}` : "";
+}
+
+// src/bitbucket.ts
+function bbInfo(p) {
+  const open = p.state === "OPEN";
+  return {
+    number: p.id,
+    state: open ? "open" : "closed",
+    merged: p.state === "MERGED",
+    closedAt: !open && p.updated_on ? new Date(p.updated_on) : null,
+    headRef: p.source?.branch?.name,
+    title: p.title
+  };
+}
+var ALL_STATES = ["OPEN", "MERGED", "DECLINED", "SUPERSEDED"];
+var BitbucketPrs = class {
+  constructor(path, env, fetchFn, api) {
+    this.path = path;
+    this.fetchFn = fetchFn;
+    this.headers = authHeaders("bitbucket", env);
+    const [ws, name] = path.split("/");
+    this.repo = `${api}/repositories/${encodeURIComponent(ws ?? "")}/${encodeURIComponent(name ?? "")}`;
+  }
+  path;
+  fetchFn;
+  platform = "bitbucket";
+  byNumber = /* @__PURE__ */ new Map();
+  byBranch = /* @__PURE__ */ new Map();
+  access = null;
+  headers;
+  repo;
+  get(url) {
+    return requestJson(this.fetchFn, url, { headers: this.headers, redirect: "error" });
+  }
+  repoAccess() {
+    this.access ??= this.get(this.repo).then(
+      () => true,
+      () => false
+    );
+    return this.access;
+  }
+  getPull(id) {
+    let p = this.byNumber.get(id);
+    if (!p) {
+      p = this.get(`${this.repo}/pullrequests/${id}`).then(bbInfo, (e) => {
+        if (e instanceof HttpError && e.status === 404) return null;
+        throw e;
+      });
+      this.byNumber.set(id, p);
+    }
+    return p;
+  }
+  /**
+   * PRs whose source branch is `branch` IN THIS REPOSITORY, open preferred. A fork's PR from a
+   * branch of the same name (merged or declined) must never decide this repository's preview: the
+   * query asks for this repository as the source, and the answer is checked again; a record
+   * without a source branch or repository never counts.
+   */
+  findByBranch(branch) {
+    let p = this.byBranch.get(branch);
+    if (!p) {
+      const q = `source.branch.name = ${JSON.stringify(branch)} AND source.repository.full_name = ${JSON.stringify(this.path)}`;
+      const states = ALL_STATES.map((s) => `&state=${s}`).join("");
+      const url = `${this.repo}/pullrequests${qs({ q, sort: "-updated_on", pagelen: 20 })}${states}`;
+      p = this.get(url).then((res) => {
+        const list = (res?.values ?? []).filter((x) => x.source?.branch?.name === branch && x.source.repository?.full_name?.toLowerCase() === this.path.toLowerCase());
+        const pick = list.find((x) => x.state === "OPEN") ?? list[0];
+        return pick ? bbInfo(pick) : null;
+      });
+      this.byBranch.set(branch, p);
+    }
+    return p;
+  }
+};
+
 // src/endpoints.ts
 var ENDPOINTS = {
   github: {
     base: "https://api.github.com",
     docs: "https://docs.github.com/en/rest/pulls/pulls"
+  },
+  gitlab: {
+    // GET /projects/:id, GET /projects/:id/merge_requests/:iid, GET /projects/:id/merge_requests?source_branch=&state=all
+    // Environments (provider gitlab_environments): GET /projects/:id/environments?states=available,
+    // GET /projects/:id/environments/:environment_id, POST /projects/:id/environments/:environment_id/stop
+    // Checked 2026-11-29; self-managed servers: gitlab.url in the config file, or CI_SERVER_URL in GitLab CI.
+    base: "https://gitlab.com/api/v4",
+    docs: "https://docs.gitlab.com/api/merge_requests/"
+  },
+  bitbucket: {
+    // GET /repositories/{workspace}/{repo}, GET .../pullrequests/{id}, GET .../pullrequests?q=source.branch.name="..."&state=...
+    // Checked 2026-11-29; Bitbucket Cloud only.
+    base: "https://api.bitbucket.org/2.0",
+    docs: "https://developer.atlassian.com/cloud/bitbucket/rest/api-group-pullrequests/"
   },
   neon: {
     // GET /projects/{project_id}/branches (cursor pagination), DELETE /projects/{project_id}/branches/{branch_id}
@@ -7678,53 +7888,6 @@ var ENDPOINTS = {
   }
 };
 
-// src/http.ts
-var HttpError = class extends Error {
-  constructor(status, url, method, body) {
-    super(`${method} ${redact(url)} -> HTTP ${status}${body ? `: ${body.slice(0, 300)}` : ""}`);
-    this.status = status;
-    this.url = url;
-    this.method = method;
-    this.body = body;
-    this.name = "HttpError";
-  }
-  status;
-  url;
-  method;
-  body;
-};
-function redact(url) {
-  return url.replace(/(token|key)=[^&]+/gi, "$1=***");
-}
-async function requestJson(fetchFn, url, opts = {}) {
-  const method = opts.method ?? "GET";
-  const headers = {
-    accept: "application/json",
-    "user-agent": BRAND.userAgent,
-    ...opts.headers
-  };
-  let body;
-  if (opts.body !== void 0) {
-    headers["content-type"] = "application/json";
-    body = JSON.stringify(opts.body);
-  }
-  const res = await fetchFn(url, { method, headers, body });
-  const text = await res.text();
-  if (!res.ok) throw new HttpError(res.status, url, method, text);
-  if (!text) return void 0;
-  try {
-    return JSON.parse(text);
-  } catch {
-    return text;
-  }
-}
-function qs(params) {
-  const sp = new URLSearchParams();
-  for (const [k, v] of Object.entries(params)) if (v !== void 0 && v !== null && v !== "") sp.set(k, String(v));
-  const s = sp.toString();
-  return s ? `?${s}` : "";
-}
-
 // src/github.ts
 function toInfo(p) {
   return {
@@ -7752,6 +7915,7 @@ var GitHubPrs = class {
   repo;
   fetchFn;
   base;
+  platform = "github";
   byNumber = /* @__PURE__ */ new Map();
   byBranch = /* @__PURE__ */ new Map();
   access = null;
@@ -7761,6 +7925,9 @@ var GitHubPrs = class {
    * other outcome (401/403/404, network error) is "not verified". Without it a 404 on a PR
    * lookup proves nothing (a token without repo access gets 404 for private repos).
    */
+  get path() {
+    return `${this.owner}/${this.repo}`;
+  }
   repoAccess() {
     this.access ??= requestJson(this.fetchFn, `${this.base}/repos/${this.owner}/${this.repo}`, { headers: this.headers }).then(
       () => true,
@@ -7804,6 +7971,86 @@ var GitHubPrs = class {
         return pick ? toInfo(pick) : null;
       });
       this.byBranch.set(cacheKey, p);
+    }
+    return p;
+  }
+};
+
+// src/gitlab.ts
+function mrInfo(m) {
+  const open = m.state === "opened" || m.state === "locked";
+  const closedAt = m.merged_at ?? m.closed_at ?? null;
+  return {
+    number: m.iid,
+    state: open ? "open" : "closed",
+    merged: m.state === "merged",
+    closedAt: !open && closedAt ? new Date(closedAt) : null,
+    headRef: m.source_branch,
+    title: m.title
+  };
+}
+var GitLabMrs = class {
+  constructor(path, env, fetchFn, api) {
+    this.path = path;
+    this.fetchFn = fetchFn;
+    this.api = api;
+    this.headers = authHeaders("gitlab", env);
+    this.project = `${api}/projects/${encodeURIComponent(path)}`;
+  }
+  path;
+  fetchFn;
+  api;
+  platform = "gitlab";
+  byNumber = /* @__PURE__ */ new Map();
+  byBranch = /* @__PURE__ */ new Map();
+  access = null;
+  /** The project's numeric id, from GET /projects/:id: a branch lookup only accepts MRs from it. */
+  projectId = null;
+  headers;
+  project;
+  get(url) {
+    return requestJson(this.fetchFn, url, { headers: this.headers, redirect: "error" });
+  }
+  id() {
+    this.projectId ??= this.get(this.project).then(
+      (p) => typeof p?.id === "number" ? p.id : void 0,
+      () => void 0
+    );
+    return this.projectId;
+  }
+  repoAccess() {
+    this.access ??= this.id().then((id) => id !== void 0);
+    return this.access;
+  }
+  getPull(iid) {
+    let p = this.byNumber.get(iid);
+    if (!p) {
+      p = this.get(`${this.project}/merge_requests/${iid}`).then(mrInfo, (e) => {
+        if (e instanceof HttpError && e.status === 404) return null;
+        throw e;
+      });
+      this.byNumber.set(iid, p);
+    }
+    return p;
+  }
+  /**
+   * Merge requests whose source branch is `branch` IN THIS PROJECT, open preferred. A fork can
+   * have a branch of the same name, and its merged or closed MR must never decide this project's
+   * preview, so an MR counts only when its `source_project_id` is this project's id (and a
+   * record without a source branch or project never counts). GitLab names no fork owner the way
+   * GitHub's `owner:branch` does, so fork MRs are found only through an explicit MR number.
+   */
+  findByBranch(branch) {
+    let p = this.byBranch.get(branch);
+    if (!p) {
+      const url = `${this.project}/merge_requests${qs({ source_branch: branch, state: "all", order_by: "updated_at", sort: "desc", per_page: 100 })}`;
+      p = Promise.all([this.id(), this.get(url)]).then(([id, list]) => {
+        if (id === void 0) throw new Error("GitLab project id unknown (GET /projects/:id failed)");
+        const exact = (list ?? []).filter((m) => m.source_branch === branch && m.source_project_id === id);
+        const pick = exact.find((m) => m.state === "opened" || m.state === "locked") ?? exact[0];
+        return pick ? mrInfo(pick) : null;
+      });
+      this.byBranch.set(branch, p);
     }
     return p;
   }
@@ -7962,6 +8209,60 @@ function createFly(settings, env, fetchFn) {
     },
     async delete(r) {
       await requestJson(fetchFn, `${base}/v1/apps/${encodeURIComponent(r.id)}?force=true`, { method: "DELETE", headers });
+    }
+  };
+}
+
+// src/providers/gitlab.ts
+function createGitLabEnvironments(settings, env, fetchFn, config) {
+  const fromHost = config?.host?.platform === "gitlab" ? config.host : void 0;
+  const projectOpt = settings.options.project;
+  const project = projectOpt !== void 0 ? checkPath("gitlab", String(projectOpt)) : fromHost?.path;
+  if (!project) throw new ConfigError("providers.gitlab_environments.project is required (or name the repository with gitlab.project)");
+  const api = settings.options.url !== void 0 ? gitlabApi(String(settings.options.url)) : fromHost?.api ?? gitlabApi(void 0);
+  const token = requireEnv(env, String(settings.options.token_env ?? "GITLAB_TOKEN"), "gitlab_environments");
+  let pattern;
+  try {
+    pattern = new RegExp(String(settings.options.name_pattern ?? "^review/"));
+  } catch (e) {
+    throw new ConfigError(`providers.gitlab_environments.name_pattern: ${e.message}`);
+  }
+  const base = `${api}/projects/${encodeURIComponent(project)}/environments`;
+  const headers = { "private-token": token };
+  const get = (url) => requestJson(fetchFn, url, { headers, redirect: "error" });
+  return {
+    id: "gitlab_environments",
+    supportsDelete: true,
+    async list() {
+      const out = [];
+      for (let page = 1; page <= 50; page++) {
+        const items = await get(`${base}${qs({ states: "available", per_page: 100, page })}`) ?? [];
+        for (const e of items) {
+          if (!pattern.test(e.name)) continue;
+          const tier = e.tier ?? "";
+          const detail = await get(`${base}/${encodeURIComponent(String(e.id))}`);
+          const d = detail ?? e;
+          const ref = d.last_deployment?.ref ?? d.last_deployment?.deployable?.pipeline?.ref ?? void 0;
+          const mrRef = /^refs\/merge-requests\/(\d+)\/(?:head|merge|train)$/.exec(ref ?? "");
+          out.push({
+            provider: "gitlab_environments",
+            id: String(e.id),
+            name: e.name,
+            url: e.external_url ?? void 0,
+            createdAt: e.created_at ? new Date(e.created_at) : null,
+            prNumber: mrRef ? Number(mrRef[1]) : void 0,
+            gitBranch: mrRef ? void 0 : ref || void 0,
+            protected: tier === "production" || tier === "staging",
+            meta: { tier, state: e.state, auto_stop_at: e.auto_stop_at ?? null }
+          });
+        }
+        if (items.length < 100) break;
+      }
+      return out;
+    },
+    async delete(r) {
+      if (!/^\d+$/.test(r.id)) throw new Error(`not a GitLab environment id: ${r.id}`);
+      await requestJson(fetchFn, `${base}/${r.id}/stop`, { method: "POST", headers, redirect: "error" });
     }
   };
 }
@@ -8151,7 +8452,8 @@ var FACTORIES = {
   fly: createFly,
   railway: createRailway,
   cloudflare_pages: createCloudflarePages,
-  cloudflare_workers: createCloudflareWorkers
+  cloudflare_workers: createCloudflareWorkers,
+  gitlab_environments: createGitLabEnvironments
 };
 function createProviders(config, env, fetchFn, only) {
   const out = [];
@@ -8162,7 +8464,7 @@ function createProviders(config, env, fetchFn, only) {
     const factory = FACTORIES[id];
     if (!factory) throw new ConfigError(`no provider "${id}"`);
     try {
-      out.push(factory(settings, env, fetchFn));
+      out.push(factory(settings, env, fetchFn, config));
     } catch (e) {
       if (!(e instanceof MissingTokenError)) throw e;
       errors.push({ provider: id, error: e.message });
@@ -8172,6 +8474,12 @@ function createProviders(config, env, fetchFn, only) {
 }
 
 // src/winnow.ts
+function prSource(host, env, fetchFn) {
+  if (host.platform === "gitlab") return new GitLabMrs(host.path, env, fetchFn, host.api);
+  if (host.platform === "bitbucket") return new BitbucketPrs(host.path, env, fetchFn, host.api);
+  const [owner, name] = host.path.split("/");
+  return new GitHubPrs(owner, name, env.GITHUB_TOKEN, fetchFn, host.api);
+}
 async function plan(opts) {
   const env = opts.env ?? process.env;
   const fetchFn = opts.fetch ?? globalThis.fetch;
@@ -8179,7 +8487,8 @@ async function plan(opts) {
   const created = opts.providerInstances ? { providers: opts.providerInstances, errors: [] } : createProviders(opts.config, env, fetchFn, opts.providers);
   const providers = created.providers;
   const repo = opts.config.repo;
-  const github = repo ? new GitHubPrs(repo.owner, repo.name, env.GITHUB_TOKEN, fetchFn) : null;
+  const host = opts.config.host ?? (repo ? { platform: "github", path: `${repo.owner}/${repo.name}`, api: apiFor("github") } : void 0);
+  const github = host ? prSource(host, env, fetchFn) : null;
   const verdicts = [];
   const errors = [...created.errors];
   for (const provider of providers) {
@@ -8199,12 +8508,14 @@ async function plan(opts) {
     }
   }
   const notes = [];
-  if (github && verdicts.some((v) => v.unverified)) {
+  if (github && host && verdicts.some((v) => v.unverified)) {
+    const t = TERMS[host.platform];
+    const probe = host.platform === "github" ? "GET /repos/{owner}/{repo}" : host.platform === "gitlab" ? "GET /projects/:id" : "GET /repositories/{workspace}/{repo}";
     notes.push(
-      `GitHub repo access to ${repo.owner}/${repo.name} could not be verified with this token (GET /repos/{owner}/{repo} did not return 200): PR state is unverified, so no preview was classified pr-merged, pr-closed or pr-missing and those previews are kept.`
+      `${t.label} repo access to ${host.path} could not be verified with this token (${probe} did not return 200): ${t.pr} state is unverified, so no preview was classified pr-merged, pr-closed or pr-missing and those previews are kept.`
     );
   }
-  return { generatedAt: now, verdicts, errors, notes, providers };
+  return { generatedAt: now, verdicts, errors, notes, providers, platform: host?.platform ?? "github" };
 }
 async function apply(p, opts) {
   if (!opts.yes) throw new Error("apply needs explicit confirmation (--yes)");
@@ -8231,12 +8542,13 @@ async function apply(p, opts) {
 }
 
 // src/report.ts
-function prCell(v) {
-  if (v.pr) return `#${v.pr.number} ${v.pr.state === "closed" ? v.pr.merged ? "merged" : "closed" : "open"}`;
-  if (v.prNumber !== void 0) return `#${v.prNumber} ?`;
+function prCell(v, platform = "github") {
+  const ref = TERMS[platform].ref;
+  if (v.pr) return `${ref}${v.pr.number} ${v.pr.state === "closed" ? v.pr.merged ? "merged" : "closed" : "open"}`;
+  if (v.prNumber !== void 0) return `${ref}${v.prNumber} ?`;
   return "-";
 }
-function rows(verdicts, results) {
+function rows(verdicts, results, platform) {
   const res = new Map(results?.map((r) => [r.verdict, r]));
   return verdicts.map((v) => {
     const r = res.get(v);
@@ -8244,7 +8556,7 @@ function rows(verdicts, results) {
     return {
       provider: v.resource.provider,
       name: v.resource.name,
-      pr: prCell(v),
+      pr: prCell(v, platform),
       age: formatAge(v.ageMs),
       reasons: v.reasons.join(", ") || "-",
       action: outcome2 + (v.note && !r ? ` (${v.note})` : "")
@@ -8273,6 +8585,7 @@ function render(p, format, opts = {}) {
         tool: BRAND.product,
         version: BRAND.version,
         generatedAt: p.generatedAt.toISOString(),
+        platform: p.platform ?? "github",
         mode: opts.results ? "apply" : "plan",
         summary: summaryLine(p, opts.results),
         verdicts: p.verdicts.map((v) => {
@@ -8299,7 +8612,7 @@ function render(p, format, opts = {}) {
       2
     );
   }
-  const table = rows(shown, opts.results);
+  const table = rows(shown, opts.results, p.platform);
   const header = ["provider", "name", "pr", "age", "reasons", "action"];
   const title = `${BRAND.displayName} ${opts.results ? "apply" : "plan"}: ${summaryLine(p, opts.results)}`;
   const errs = p.errors.map((e) => `error: ${e.provider}: ${e.error}`);
@@ -8338,7 +8651,7 @@ Usage:
 Options:
   -c, --config <path>      Config file (default ${BRAND.configFile})
   -f, --format <fmt>       text | markdown | json (default text); with json, errors are JSON too
-      --pr <number>        Only resources mapped to this PR (for the on-close workflow)
+      --pr <number>        Only resources mapped to this PR or MR (for the on-close workflow); --mr is the same
   -p, --provider <id>      Limit to provider(s); repeatable. One of: ${PROVIDER_IDS.join(", ")}
       --show-kept          Also list resources that are kept
       --max-deletes <n>    Stop after n deletions (apply only)
@@ -8347,8 +8660,12 @@ Options:
       --yes                Required by apply
   -h, --help | -v, --version
 
-Tokens are read from the environment: GITHUB_TOKEN, NEON_API_KEY, SUPABASE_ACCESS_TOKEN,
-VERCEL_TOKEN, FLY_API_TOKEN, RAILWAY_TOKEN, CLOUDFLARE_API_TOKEN (each overridable with token_env).
+The repository is github.repo, gitlab.project or bitbucket.repo in the config, else the CI's own
+variables (GitHub Actions, GitLab CI, Bitbucket Pipelines), else the origin of this clone.
+Tokens are read from the environment: GITHUB_TOKEN, GITLAB_TOKEN, BITBUCKET_TOKEN (with
+BITBUCKET_EMAIL for an Atlassian API token), NEON_API_KEY, SUPABASE_ACCESS_TOKEN,
+VERCEL_TOKEN, FLY_API_TOKEN, RAILWAY_TOKEN, CLOUDFLARE_API_TOKEN, GITLAB_TOKEN for
+gitlab_environments (each overridable with token_env).
 A provider whose token is missing is skipped and reported; the others still run (exit 1).
 Docs: ${BRAND.docsUrl}`;
 function wantsJson(argv) {
@@ -8373,6 +8690,7 @@ async function run(argv, io = {}) {
         config: { type: "string", short: "c" },
         format: { type: "string", short: "f" },
         pr: { type: "string" },
+        mr: { type: "string" },
         provider: { type: "string", short: "p", multiple: true },
         "show-kept": { type: "boolean" },
         "max-deletes": { type: "string" },
@@ -8410,7 +8728,8 @@ ${HELP}`);
       return fail(2, `unknown provider "${p}"`);
     }
   }
-  const pr = values.pr !== void 0 ? Number(values.pr) : void 0;
+  const prArg = values.pr ?? values.mr;
+  const pr = prArg !== void 0 ? Number(prArg) : void 0;
   if (pr !== void 0 && !Number.isInteger(pr)) {
     return fail(2, "--pr must be a number");
   }
@@ -8418,9 +8737,15 @@ ${HELP}`);
     const env = io.env ?? process.env;
     const cwd = io.cwd ?? process.cwd();
     const config = await loadConfig(resolve(cwd, values.config ?? BRAND.configFile), env);
-    if (!config.repo) {
-      const [owner, name] = (githubRepo(cwd) ?? "").split("/");
-      if (owner && name) config.repo = { owner, name };
+    if (!config.host && !config.repo) {
+      const origin = originRepo(cwd);
+      if (origin) {
+        config.host = { ...origin, api: apiFor(origin.platform) };
+        if (origin.platform === "github") {
+          const [owner, name] = origin.path.split("/");
+          config.repo = { owner, name };
+        }
+      }
     }
     const reapOpen = values["reap-open"] ? true : void 0;
     const p = await plan({ config, env, fetch: io.fetch, now: io.now, pr, providers, reapOpen });

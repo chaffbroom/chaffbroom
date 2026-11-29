@@ -1,6 +1,6 @@
 {
   "name": "@chaffbroom/winnow",
-  "version": "0.3.4",
+  "version": "0.4.1",
   "private": true,
   "description": "Chaffbroom Winnow: Find and delete orphaned preview environments (Neon, Supabase, Vercel, Fly.io, Railway, Cloudflare) by PR state and age.",
   "type": "module",

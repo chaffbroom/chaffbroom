@@ -7,6 +7,7 @@
 //   cli/src/brand.ts                      the GENERATED BRAND block of the npm package (brand.json `cli`)
 //   cli/templates/*.yml                   the `uses:` refs of the workflows `chaffbroom init` writes, pinned to actionPin
 //   cli/package.json                      name, version, description, license, author, homepage, bin, repository, bugs
+//   gitlab/templates/*.yml, bitbucket/*.yml   the npm package version the GitLab and Bitbucket jobs run (`chaffbroom@<cli version>`)
 // (products and their directories come from brand.json `products`)
 // Each product stays standalone (no import outside its own directory): brand.ts carries the
 // values, this script keeps them equal to brand.json.
@@ -230,7 +231,19 @@ export function plannedFiles() {
       if (/\.ya?ml$/.test(f)) plan(`${P.dir}/templates/${f}`, templateYml(R, C));
     }
   }
+  // The GitLab CI templates and the Bitbucket steps run the npm package at this release's version.
+  for (const dir of ["gitlab/templates", "bitbucket"]) {
+    const d = join(ROOT, dir);
+    for (const f of existsSync(d) ? readdirSync(d).sort() : []) {
+      if (/\.ya?ml$/.test(f)) plan(`${dir}/${f}`, npmPin);
+    }
+  }
   return files;
+}
+
+/** `<npm name>@x.y.z` becomes the npm package at this release's version. */
+function npmPin(s) {
+  return s.replace(new RegExp(`\\b${P.npmName}@\\d+\\.\\d+\\.\\d+\\b`, "g"), `${P.npmName}@${P.version}`);
 }
 
 export function drifted() {

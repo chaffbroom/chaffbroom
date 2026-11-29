@@ -2,17 +2,19 @@ import { BRAND } from './brand.js';
 import { formatAge } from './duration.js';
 import { mdText, oneLine } from './markdown.js';
 import type { Plan } from './winnow.js';
+import { TERMS, type Platform } from './hosts.js';
 import type { ApplyResult, Verdict } from './types.js';
 
 export type Format = 'text' | 'markdown' | 'json';
 
-function prCell(v: Verdict): string {
-  if (v.pr) return `#${v.pr.number} ${v.pr.state === 'closed' ? (v.pr.merged ? 'merged' : 'closed') : 'open'}`;
-  if (v.prNumber !== undefined) return `#${v.prNumber} ?`;
+function prCell(v: Verdict, platform: Platform = 'github'): string {
+  const ref = TERMS[platform].ref;
+  if (v.pr) return `${ref}${v.pr.number} ${v.pr.state === 'closed' ? (v.pr.merged ? 'merged' : 'closed') : 'open'}`;
+  if (v.prNumber !== undefined) return `${ref}${v.prNumber} ?`;
   return '-';
 }
 
-function rows(verdicts: Verdict[], results?: ApplyResult[]) {
+function rows(verdicts: Verdict[], results?: ApplyResult[], platform?: Platform) {
   const res = new Map(results?.map((r) => [r.verdict, r]));
   return verdicts.map((v) => {
     const r = res.get(v);
@@ -20,7 +22,7 @@ function rows(verdicts: Verdict[], results?: ApplyResult[]) {
     return {
       provider: v.resource.provider,
       name: v.resource.name,
-      pr: prCell(v),
+      pr: prCell(v, platform),
       age: formatAge(v.ageMs),
       reasons: v.reasons.join(', ') || '-',
       action: outcome + (v.note && !r ? ` (${v.note})` : ''),
@@ -51,6 +53,7 @@ export function render(p: Plan, format: Format, opts: { results?: ApplyResult[];
         tool: BRAND.product,
         version: BRAND.version,
         generatedAt: p.generatedAt.toISOString(),
+        platform: p.platform ?? 'github',
         mode: opts.results ? 'apply' : 'plan',
         summary: summaryLine(p, opts.results),
         verdicts: p.verdicts.map((v) => {
@@ -77,7 +80,7 @@ export function render(p: Plan, format: Format, opts: { results?: ApplyResult[];
       2,
     );
   }
-  const table = rows(shown, opts.results);
+  const table = rows(shown, opts.results, p.platform);
   const header = ['provider', 'name', 'pr', 'age', 'reasons', 'action'] as const;
   const title = `${BRAND.displayName} ${opts.results ? 'apply' : 'plan'}: ${summaryLine(p, opts.results)}`;
   const errs = p.errors.map((e) => `error: ${e.provider}: ${e.error}`);

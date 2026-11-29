@@ -11,7 +11,7 @@ export const BRAND = {
   /** The command (the npm bin) and the npm package name. */
   bin: "chaffbroom",
   npmName: "chaffbroom",
-  version: "0.4.1",
+  version: "0.4.2",
   repoUrl: "https://github.com/chaffbroom/chaffbroom",
   winnow: {
     displayName: "Chaffbroom Winnow",
@@ -20,8 +20,8 @@ export const BRAND = {
     actionRef: "chaffbroom/winnow@v0",
     sourceActionRef: "chaffbroom/chaffbroom/winnow@v0",
     /** What init writes: the commit of the Action repo's v<pinnedVersion> tag. */
-    pinnedRef: "chaffbroom/winnow@91e8f3bd6eb66c44f32976523f36273909887696",
-    pinnedVersion: "0.4.1",
+    pinnedRef: "chaffbroom/winnow@5551b21b485e8d6b2cc584a2f99cf670d237567e",
+    pinnedVersion: "0.4.2",
     configFile: ".winnow.yml",
     docsUrl: "https://github.com/chaffbroom/chaffbroom/tree/main/winnow#readme",
   },
@@ -32,8 +32,8 @@ export const BRAND = {
     actionRef: "chaffbroom/tollbook@v0",
     sourceActionRef: "chaffbroom/chaffbroom/tollbook@v0",
     /** What init writes: the commit of the Action repo's v<pinnedVersion> tag. */
-    pinnedRef: "chaffbroom/tollbook@a78498b5ec3060f26c36b29913ce8240dbd70983",
-    pinnedVersion: "0.4.1",
+    pinnedRef: "chaffbroom/tollbook@31033cd826a818827ab189948e0da937f0334f8a",
+    pinnedVersion: "0.4.2",
     configFile: ".tollbook.yml",
     docsUrl: "https://github.com/chaffbroom/chaffbroom/tree/main/tollbook#readme",
   },

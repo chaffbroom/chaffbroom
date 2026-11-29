@@ -252,7 +252,7 @@ describe('which repository', () => {
     expect(() => resolveRepo({ platform: 'svn' }, {}, '/x')).toThrow(/--platform/);
   });
 
-  it('billing stays GitHub only', async () => {
+  it('billing is on GitHub for now; prices answers on every platform', async () => {
     const s = io({ GITLAB_CI: 'true', CI_PROJECT_PATH: 'acme/shop', GITLAB_TOKEN: 't' });
     const o = await run(['prices', '--platform', 'bitbucket'], { ...s.io, fetch: mockFetch().fetch });
     expect(o.code).toBe(0);

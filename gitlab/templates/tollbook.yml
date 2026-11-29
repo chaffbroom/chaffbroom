@@ -18,7 +18,7 @@ spec:
       default: node:22-alpine
       description: Any image with Node 20 or newer and npx.
     command:
-      default: "npx --yes chaffbroom@0.4.1"
+      default: "npx --yes chaffbroom@0.4.2"
       description: How to run the Chaffbroom CLI (the npm package, pinned to a version).
 ---
 chaffbroom-tollbook:

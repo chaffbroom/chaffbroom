@@ -7392,8 +7392,8 @@ var BRAND = {
   sourceActionRef: "chaffbroom/chaffbroom/tollbook@v0",
   /** Default config file name, at the repository root. */
   configFile: ".tollbook.yml",
-  version: "0.4.1",
-  userAgent: "chaffbroom-tollbook/0.4.1 (+https://github.com/chaffbroom/chaffbroom/tree/main/tollbook#readme)",
+  version: "0.4.2",
+  userAgent: "chaffbroom-tollbook/0.4.2 (+https://github.com/chaffbroom/chaffbroom/tree/main/tollbook#readme)",
   /**
    * Hidden HTML comment that starts the sticky PR comment. The comment is ours only when it
    * starts with this AND was written by the identity we post as. Changing it orphans old comments.
@@ -8802,7 +8802,7 @@ GitHub Actions, GitLab CI and Bitbucket Pipelines.
 Usage:
   ${BRAND.product} pr [--pr N] [--comment] [--budget USD]   Cost of one PR or MR (reruns + cancelled included); mr is the same
   ${BRAND.product} weekly [--days 7] [--top 5] [--issue]    Repo summary: top workflows (pipelines), rerun waste
-  ${BRAND.product} billing --org ORG [--year Y --month M]   GitHub's own per-repo Actions spend (billing usage API; GitHub only)
+  ${BRAND.product} billing --org ORG [--year Y --month M]   GitHub's own per-repo Actions spend (billing usage API; coming soon on GitLab and Bitbucket)
   ${BRAND.product} prices [--platform P]                    Show the price table source and date
 
 Options:
@@ -8924,7 +8924,7 @@ retrieved ${table.retrieved}, effective ${table.effective}
       return { code: 0 };
     }
     if (ref && ref.platform !== "github") {
-      if (command !== "pr" && command !== "weekly") return fail(2, `unknown command "${command}" on ${ref.platform} (billing is GitHub only)
+      if (command !== "pr" && command !== "weekly") return fail(2, `unknown command "${command}" on ${ref.platform} (billing is on GitHub; coming soon on GitLab and Bitbucket)
 
 ${HELP}`);
       return await runOnHost(command, ref, v, { env, fetchFn, now, config, table, format, out, err, save });

@@ -7389,8 +7389,8 @@ var BRAND = {
   sourceActionRef: "chaffbroom/chaffbroom/tollbook@v0",
   /** Default config file name, at the repository root. */
   configFile: ".tollbook.yml",
-  version: "0.4.1",
-  userAgent: "chaffbroom-tollbook/0.4.1 (+https://github.com/chaffbroom/chaffbroom/tree/main/tollbook#readme)",
+  version: "0.4.2",
+  userAgent: "chaffbroom-tollbook/0.4.2 (+https://github.com/chaffbroom/chaffbroom/tree/main/tollbook#readme)",
   /**
    * Hidden HTML comment that starts the sticky PR comment. The comment is ours only when it
    * starts with this AND was written by the identity we post as. Changing it orphans old comments.
@@ -8799,7 +8799,7 @@ GitHub Actions, GitLab CI and Bitbucket Pipelines.
 Usage:
   ${BRAND.product} pr [--pr N] [--comment] [--budget USD]   Cost of one PR or MR (reruns + cancelled included); mr is the same
   ${BRAND.product} weekly [--days 7] [--top 5] [--issue]    Repo summary: top workflows (pipelines), rerun waste
-  ${BRAND.product} billing --org ORG [--year Y --month M]   GitHub's own per-repo Actions spend (billing usage API; GitHub only)
+  ${BRAND.product} billing --org ORG [--year Y --month M]   GitHub's own per-repo Actions spend (billing usage API; coming soon on GitLab and Bitbucket)
   ${BRAND.product} prices [--platform P]                    Show the price table source and date
 
 Options:
@@ -8921,7 +8921,7 @@ retrieved ${table.retrieved}, effective ${table.effective}
       return { code: 0 };
     }
     if (ref && ref.platform !== "github") {
-      if (command !== "pr" && command !== "weekly") return fail(2, `unknown command "${command}" on ${ref.platform} (billing is GitHub only)
+      if (command !== "pr" && command !== "weekly") return fail(2, `unknown command "${command}" on ${ref.platform} (billing is on GitHub; coming soon on GitLab and Bitbucket)
 
 ${HELP}`);
       return await runOnHost(command, ref, v, { env, fetchFn, now, config, table, format, out, err, save });
@@ -9105,8 +9105,8 @@ var BRAND2 = {
   sourceActionRef: "chaffbroom/chaffbroom/winnow@v0",
   /** Default config file name, at the repository root. */
   configFile: ".winnow.yml",
-  version: "0.4.1",
-  userAgent: "chaffbroom-winnow/0.4.1 (+https://github.com/chaffbroom/chaffbroom/tree/main/winnow#readme)"
+  version: "0.4.2",
+  userAgent: "chaffbroom-winnow/0.4.2 (+https://github.com/chaffbroom/chaffbroom/tree/main/winnow#readme)"
 };
 
 // ../winnow/src/config.ts
@@ -10494,7 +10494,7 @@ var BRAND3 = {
   /** The command (the npm bin) and the npm package name. */
   bin: "chaffbroom",
   npmName: "chaffbroom",
-  version: "0.4.1",
+  version: "0.4.2",
   repoUrl: "https://github.com/chaffbroom/chaffbroom",
   winnow: {
     displayName: "Chaffbroom Winnow",
@@ -10503,8 +10503,8 @@ var BRAND3 = {
     actionRef: "chaffbroom/winnow@v0",
     sourceActionRef: "chaffbroom/chaffbroom/winnow@v0",
     /** What init writes: the commit of the Action repo's v<pinnedVersion> tag. */
-    pinnedRef: "chaffbroom/winnow@91e8f3bd6eb66c44f32976523f36273909887696",
-    pinnedVersion: "0.4.1",
+    pinnedRef: "chaffbroom/winnow@5551b21b485e8d6b2cc584a2f99cf670d237567e",
+    pinnedVersion: "0.4.2",
     configFile: ".winnow.yml",
     docsUrl: "https://github.com/chaffbroom/chaffbroom/tree/main/winnow#readme"
   },
@@ -10515,8 +10515,8 @@ var BRAND3 = {
     actionRef: "chaffbroom/tollbook@v0",
     sourceActionRef: "chaffbroom/chaffbroom/tollbook@v0",
     /** What init writes: the commit of the Action repo's v<pinnedVersion> tag. */
-    pinnedRef: "chaffbroom/tollbook@a78498b5ec3060f26c36b29913ce8240dbd70983",
-    pinnedVersion: "0.4.1",
+    pinnedRef: "chaffbroom/tollbook@31033cd826a818827ab189948e0da937f0334f8a",
+    pinnedVersion: "0.4.2",
     configFile: ".tollbook.yml",
     docsUrl: "https://github.com/chaffbroom/chaffbroom/tree/main/tollbook#readme"
   }
@@ -10668,13 +10668,13 @@ providers:
 `;
 
 // templates/tollbook-pr.yml
-var tollbook_pr_default = "# Written by `npx chaffbroom init`. Chaffbroom Tollbook posts what GitHub Actions cost on each\n# pull request (reruns and cancelled runs included) as one sticky comment, updated after each\n# workflow below finishes. It uses GITHUB_TOKEN only.\n#\n# For a budget gate that shows as a check on the PR, add the `cost` job to your PR workflow\n# instead: see examples/workflows/tollbook-pr.yml in the Chaffbroom repository.\nname: Chaffbroom Tollbook PR\n\non:\n  workflow_run:\n    workflows: [\"CI\"]           # the workflows that run on your pull requests\n    types: [completed]\n\npermissions:\n  actions: read\n  contents: read\n  pull-requests: write\n\nconcurrency:\n  group: pr-cost-${{ github.event.workflow_run.head_branch }}\n  cancel-in-progress: false     # the newest run reports; nothing is cancelled\n\njobs:\n  cost:\n    # Only runs made for a PR in this repository (fork PRs are not listed on the run).\n    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.pull_requests[0] != null\n    runs-on: ubuntu-slim\n    steps:\n      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0\n      # Pinned to the commit of a release, so a moved tag cannot change what runs. @v0\n      # instead takes every 0.x release as it comes out.\n      - uses: chaffbroom/tollbook@a78498b5ec3060f26c36b29913ce8240dbd70983 # v0.4.1\n        with:\n          mode: pr\n";
+var tollbook_pr_default = "# Written by `npx chaffbroom init`. Chaffbroom Tollbook posts what GitHub Actions cost on each\n# pull request (reruns and cancelled runs included) as one sticky comment, updated after each\n# workflow below finishes. It uses GITHUB_TOKEN only.\n#\n# For a budget gate that shows as a check on the PR, add the `cost` job to your PR workflow\n# instead: see examples/workflows/tollbook-pr.yml in the Chaffbroom repository.\nname: Chaffbroom Tollbook PR\n\non:\n  workflow_run:\n    workflows: [\"CI\"]           # the workflows that run on your pull requests\n    types: [completed]\n\npermissions:\n  actions: read\n  contents: read\n  pull-requests: write\n\nconcurrency:\n  group: pr-cost-${{ github.event.workflow_run.head_branch }}\n  cancel-in-progress: false     # the newest run reports; nothing is cancelled\n\njobs:\n  cost:\n    # Only runs made for a PR in this repository (fork PRs are not listed on the run).\n    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.pull_requests[0] != null\n    runs-on: ubuntu-slim\n    steps:\n      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0\n      # Pinned to the commit of a release, so a moved tag cannot change what runs. @v0\n      # instead takes every 0.x release as it comes out.\n      - uses: chaffbroom/tollbook@31033cd826a818827ab189948e0da937f0334f8a # v0.4.2\n        with:\n          mode: pr\n";
 
 // templates/tollbook-weekly.yml
-var tollbook_weekly_default = '# Written by `npx chaffbroom init`. Chaffbroom Tollbook\'s weekly summary: the most expensive\n# workflows and the rerun waste of the last 7 days, in the job summary and as an issue.\nname: Chaffbroom Tollbook weekly\n\non:\n  schedule:\n    - cron: "0 7 * * 1"         # Mondays 07:00 UTC\n  workflow_dispatch:\n\npermissions:\n  actions: read\n  contents: read\n  issues: write\n  pull-requests: read           # to name the PRs of merged branches\n\njobs:\n  summary:\n    runs-on: ubuntu-slim\n    steps:\n      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0\n      # Pinned to the commit of a release, so a moved tag cannot change what runs. @v0\n      # instead takes every 0.x release as it comes out.\n      - uses: chaffbroom/tollbook@a78498b5ec3060f26c36b29913ce8240dbd70983 # v0.4.1\n        with:\n          mode: weekly\n          days: "7"\n          top: "5"\n          issue: "true"             # also opens an issue; the job summary always has it\n';
+var tollbook_weekly_default = '# Written by `npx chaffbroom init`. Chaffbroom Tollbook\'s weekly summary: the most expensive\n# workflows and the rerun waste of the last 7 days, in the job summary and as an issue.\nname: Chaffbroom Tollbook weekly\n\non:\n  schedule:\n    - cron: "0 7 * * 1"         # Mondays 07:00 UTC\n  workflow_dispatch:\n\npermissions:\n  actions: read\n  contents: read\n  issues: write\n  pull-requests: read           # to name the PRs of merged branches\n\njobs:\n  summary:\n    runs-on: ubuntu-slim\n    steps:\n      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0\n      # Pinned to the commit of a release, so a moved tag cannot change what runs. @v0\n      # instead takes every 0.x release as it comes out.\n      - uses: chaffbroom/tollbook@31033cd826a818827ab189948e0da937f0334f8a # v0.4.2\n        with:\n          mode: weekly\n          days: "7"\n          top: "5"\n          issue: "true"             # also opens an issue; the job summary always has it\n';
 
 // templates/winnow.yml
-var winnow_default2 = "# Written by `npx chaffbroom init`. Chaffbroom Winnow deletes preview environments whose pull\n# request is merged, closed or missing, or that are past their TTL (rules in .winnow.yml).\n#\n# It starts in plan mode: each run lists what it would delete in the job summary and deletes\n# nothing. When the plan looks right, set WINNOW_MODE below to apply. A manual run can pick\n# the mode either way (Actions > Chaffbroom Winnow > Run workflow).\nname: Chaffbroom Winnow\n\non:\n  schedule:\n    - cron: \"17 3 * * *\"        # nightly: everything past its TTL or orphaned\n  pull_request:\n    types: [closed]             # as soon as a PR closes or merges: only that PR's previews\n  workflow_dispatch:\n    inputs:\n      mode:\n        description: plan or apply\n        default: plan\n\nenv:\n  WINNOW_MODE: plan             # plan lists, apply deletes\n\npermissions:\n  contents: read\n  pull-requests: read\n\nconcurrency:\n  group: preview-cleanup\n  cancel-in-progress: false\n\njobs:\n  winnow:\n    # Fork PRs get no secrets, so there is nothing to clean up with.\n    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0\n      # Pinned to the commit of a release, so a moved tag cannot change what runs. @v0\n      # instead takes every 0.x release as it comes out.\n      - uses: chaffbroom/winnow@91e8f3bd6eb66c44f32976523f36273909887696 # v0.4.1\n        with:\n          mode: ${{ inputs.mode || env.WINNOW_MODE }}\n          yes: ${{ (inputs.mode || env.WINNOW_MODE) == 'apply' }}\n          pr: ${{ github.event.pull_request.number }}\n          max-deletes: \"50\"\n          neon-api-key: ${{ secrets.NEON_API_KEY }}\n          supabase-access-token: ${{ secrets.SUPABASE_ACCESS_TOKEN }}\n          vercel-token: ${{ secrets.VERCEL_TOKEN }}\n          fly-api-token: ${{ secrets.FLY_API_TOKEN }}\n          railway-token: ${{ secrets.RAILWAY_TOKEN }}\n          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}\n";
+var winnow_default2 = "# Written by `npx chaffbroom init`. Chaffbroom Winnow deletes preview environments whose pull\n# request is merged, closed or missing, or that are past their TTL (rules in .winnow.yml).\n#\n# It starts in plan mode: each run lists what it would delete in the job summary and deletes\n# nothing. When the plan looks right, set WINNOW_MODE below to apply. A manual run can pick\n# the mode either way (Actions > Chaffbroom Winnow > Run workflow).\nname: Chaffbroom Winnow\n\non:\n  schedule:\n    - cron: \"17 3 * * *\"        # nightly: everything past its TTL or orphaned\n  pull_request:\n    types: [closed]             # as soon as a PR closes or merges: only that PR's previews\n  workflow_dispatch:\n    inputs:\n      mode:\n        description: plan or apply\n        default: plan\n\nenv:\n  WINNOW_MODE: plan             # plan lists, apply deletes\n\npermissions:\n  contents: read\n  pull-requests: read\n\nconcurrency:\n  group: preview-cleanup\n  cancel-in-progress: false\n\njobs:\n  winnow:\n    # Fork PRs get no secrets, so there is nothing to clean up with.\n    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0\n      # Pinned to the commit of a release, so a moved tag cannot change what runs. @v0\n      # instead takes every 0.x release as it comes out.\n      - uses: chaffbroom/winnow@5551b21b485e8d6b2cc584a2f99cf670d237567e # v0.4.2\n        with:\n          mode: ${{ inputs.mode || env.WINNOW_MODE }}\n          yes: ${{ (inputs.mode || env.WINNOW_MODE) == 'apply' }}\n          pr: ${{ github.event.pull_request.number }}\n          max-deletes: \"50\"\n          neon-api-key: ${{ secrets.NEON_API_KEY }}\n          supabase-access-token: ${{ secrets.SUPABASE_ACCESS_TOKEN }}\n          vercel-token: ${{ secrets.VERCEL_TOKEN }}\n          fly-api-token: ${{ secrets.FLY_API_TOKEN }}\n          railway-token: ${{ secrets.RAILWAY_TOKEN }}\n          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}\n";
 
 // src/platforms.ts
 import { createHash } from "node:crypto";
@@ -10708,7 +10708,7 @@ definitions:
         script:
           - set -- pr --comment --out tollbook.md
           - if [ -n "$TOLLBOOK_BUDGET" ]; then set -- "$@" --budget "$TOLLBOOK_BUDGET"; fi
-          - \${CHAFFBROOM:-npx --yes chaffbroom@0.4.1} tollbook "$@"
+          - \${CHAFFBROOM:-npx --yes chaffbroom@0.4.2} tollbook "$@"
         artifacts:
           - tollbook.md
     # The weekly summary: in the log and as the artifact tollbook-weekly.md (an issue too when
@@ -10719,7 +10719,7 @@ definitions:
         clone:
           depth: 1
         script:
-          - \${CHAFFBROOM:-npx --yes chaffbroom@0.4.1} tollbook weekly --days 7 --top 5 --issue --out tollbook-weekly.md
+          - \${CHAFFBROOM:-npx --yes chaffbroom@0.4.2} tollbook weekly --days 7 --top 5 --issue --out tollbook-weekly.md
         artifacts:
           - tollbook-weekly.md
     # Chaffbroom Winnow: plan lists what it would delete and deletes nothing. Set the repository
@@ -10731,7 +10731,7 @@ definitions:
           depth: 1
         script:
           - if [ "$WINNOW_MODE" = "apply" ]; then set -- apply --yes; else set -- plan; fi
-          - \${CHAFFBROOM:-npx --yes chaffbroom@0.4.1} winnow "$@" --max-deletes 50
+          - \${CHAFFBROOM:-npx --yes chaffbroom@0.4.2} winnow "$@" --max-deletes 50
 
 pipelines:
   pull-requests:
@@ -10766,7 +10766,7 @@ spec:
       default: node:22-alpine
       description: Any image with Node 20 or newer and npx.
     command:
-      default: "npx --yes chaffbroom@0.4.1"
+      default: "npx --yes chaffbroom@0.4.2"
       description: How to run the Chaffbroom CLI (the npm package, pinned to a version).
 ---
 chaffbroom-tollbook:
@@ -10794,7 +10794,7 @@ chaffbroom-tollbook:
 `;
 
 // ../gitlab/templates/tollbook-weekly.yml
-var tollbook_weekly_default2 = '# Chaffbroom Tollbook weekly summary for GitLab CI: the most expensive pipelines and the\n# retried-job waste of the last days, in the job log, as an artifact and as an issue.\n# Runs in scheduled pipelines whose schedule description contains "tollbook", and from\n# Build > Pipelines > Run pipeline. Needs a masked CI/CD variable GITLAB_TOKEN (api scope;\n# read_api without the issue).\nspec:\n  inputs:\n    stage:\n      default: test\n      description: The stage of the job (one your pipeline has).\n    days:\n      default: "7"\n    top:\n      default: "5"\n    issue:\n      type: boolean\n      default: true\n      description: Also open an issue labelled tollbook.\n    image:\n      default: node:22-alpine\n    command:\n      default: "npx --yes chaffbroom@0.4.1"\n---\nchaffbroom-tollbook-weekly:\n  stage: $[[ inputs.stage ]]\n  image: $[[ inputs.image ]]\n  variables:\n    GIT_DEPTH: "1"\n    TOLLBOOK_ISSUE: "$[[ inputs.issue ]]"\n  rules:\n    - if: $CI_PIPELINE_SOURCE == "schedule" && $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /tollbook/i\n    - if: $CI_PIPELINE_SOURCE == "web"\n      when: manual\n      allow_failure: true\n  script:\n    - set -- weekly --days "$[[ inputs.days ]]" --top "$[[ inputs.top ]]" --out tollbook-weekly.md\n    - if [ "$TOLLBOOK_ISSUE" = "true" ]; then set -- "$@" --issue; fi\n    - $[[ inputs.command ]] tollbook "$@"\n  artifacts:\n    when: always\n    expire_in: 90 days\n    paths: [tollbook-weekly.md]\n';
+var tollbook_weekly_default2 = '# Chaffbroom Tollbook weekly summary for GitLab CI: the most expensive pipelines and the\n# retried-job waste of the last days, in the job log, as an artifact and as an issue.\n# Runs in scheduled pipelines whose schedule description contains "tollbook", and from\n# Build > Pipelines > Run pipeline. Needs a masked CI/CD variable GITLAB_TOKEN (api scope;\n# read_api without the issue).\nspec:\n  inputs:\n    stage:\n      default: test\n      description: The stage of the job (one your pipeline has).\n    days:\n      default: "7"\n    top:\n      default: "5"\n    issue:\n      type: boolean\n      default: true\n      description: Also open an issue labelled tollbook.\n    image:\n      default: node:22-alpine\n    command:\n      default: "npx --yes chaffbroom@0.4.2"\n---\nchaffbroom-tollbook-weekly:\n  stage: $[[ inputs.stage ]]\n  image: $[[ inputs.image ]]\n  variables:\n    GIT_DEPTH: "1"\n    TOLLBOOK_ISSUE: "$[[ inputs.issue ]]"\n  rules:\n    - if: $CI_PIPELINE_SOURCE == "schedule" && $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /tollbook/i\n    - if: $CI_PIPELINE_SOURCE == "web"\n      when: manual\n      allow_failure: true\n  script:\n    - set -- weekly --days "$[[ inputs.days ]]" --top "$[[ inputs.top ]]" --out tollbook-weekly.md\n    - if [ "$TOLLBOOK_ISSUE" = "true" ]; then set -- "$@" --issue; fi\n    - $[[ inputs.command ]] tollbook "$@"\n  artifacts:\n    when: always\n    expire_in: 90 days\n    paths: [tollbook-weekly.md]\n';
 
 // ../gitlab/templates/winnow.yml
 var winnow_default3 = `# Chaffbroom Winnow for GitLab CI: deletes preview environments whose merge request is merged,
@@ -10821,7 +10821,7 @@ spec:
     image:
       default: node:22-alpine
     command:
-      default: "npx --yes chaffbroom@0.4.1"
+      default: "npx --yes chaffbroom@0.4.2"
 ---
 chaffbroom-winnow:
   stage: $[[ inputs.stage ]]

@@ -67,7 +67,7 @@ your plan: GitLab compute minutes (job duration x the runner's cost factor) and 
 minutes (each step's `build_seconds_used`, size included). Dollars are those minutes at the
 published price for extra minutes ($10 per 1,000 on both, retrieved 2026-11-29: tables in
 [`src/prices/`](src/prices/)), which you pay only once the plan's monthly minutes are used up: an
-estimate of the margin, and the comment says so. `billing` and `--net` are GitHub only. The
+estimate of the margin, and the comment says so. `billing` and `--net` work on GitHub; on GitLab and Bitbucket they are coming soon. The
 weekly issue on Bitbucket needs the repository's issue tracker on; otherwise the summary is in the
 log and in `--out FILE`.
 

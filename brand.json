@@ -18,15 +18,15 @@
       "productName": "Chaffbroom Winnow",
       "npmName": "@chaffbroom/winnow",
       "cliName": "winnow",
-      "version": "0.4.1",
+      "version": "0.4.2",
       "description": "Find and delete orphaned preview environments (Neon, Supabase, Vercel, Fly.io, Railway, Cloudflare) by PR state and age.",
       "license": "FSL-1.1-ALv2",
       "actionRepo": "chaffbroom/winnow",
       "actionRef": "chaffbroom/winnow@v0",
       "sourceActionRef": "chaffbroom/chaffbroom/winnow@v0",
       "actionPin": {
-        "version": "0.4.1",
-        "commit": "91e8f3bd6eb66c44f32976523f36273909887696"
+        "version": "0.4.2",
+        "commit": "5551b21b485e8d6b2cc584a2f99cf670d237567e"
       },
       "configFile": ".winnow.yml"
     },
@@ -35,15 +35,15 @@
       "productName": "Chaffbroom Tollbook",
       "npmName": "@chaffbroom/tollbook",
       "cliName": "tollbook",
-      "version": "0.4.1",
+      "version": "0.4.2",
       "description": "GitHub Actions cost per PR (reruns and cancelled runs included) as a sticky comment, a weekly summary and a budget gate.",
       "license": "FSL-1.1-ALv2",
       "actionRepo": "chaffbroom/tollbook",
       "actionRef": "chaffbroom/tollbook@v0",
       "sourceActionRef": "chaffbroom/chaffbroom/tollbook@v0",
       "actionPin": {
-        "version": "0.4.1",
-        "commit": "a78498b5ec3060f26c36b29913ce8240dbd70983"
+        "version": "0.4.2",
+        "commit": "31033cd826a818827ab189948e0da937f0334f8a"
       },
       "configFile": ".tollbook.yml",
       "commentMarker": "<!-- chaffbroom-tollbook:sticky -->",
@@ -54,7 +54,7 @@
     "dir": "cli",
     "npmName": "chaffbroom",
     "binName": "chaffbroom",
-    "version": "0.4.1",
+    "version": "0.4.2",
     "description": "Delete orphaned preview environments (Chaffbroom Winnow) and see what GitHub Actions costs per pull request (Chaffbroom Tollbook). init writes the GitHub workflows.",
     "license": "FSL-1.1-ALv2"
   }

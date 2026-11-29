@@ -22,7 +22,7 @@ spec:
     image:
       default: node:22-alpine
     command:
-      default: "npx --yes chaffbroom@0.4.1"
+      default: "npx --yes chaffbroom@0.4.2"
 ---
 chaffbroom-winnow:
   stage: $[[ inputs.stage ]]

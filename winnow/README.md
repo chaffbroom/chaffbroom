@@ -80,6 +80,8 @@ API endpoints were checked against each provider's public reference on 2026-10-2
 | Cloudflare Pages | `GET .../pages/projects/{p}/deployments?env=preview` | `DELETE .../deployments/{id}?force=true` | implemented |
 | Cloudflare Workers versions | `GET .../workers/scripts/{s}/versions` | none documented | **report-only stub** |
 | GitLab environments (review apps) | `GET /projects/:id/environments?states=available` + each environment's last deployment | `POST /projects/:id/environments/:id/stop` (runs `on_stop`) | implemented |
+| Netlify, Render deploy previews | | | coming soon |
+| GitHub deployment environments, Bitbucket Deployments | | | coming soon |
 
 Notes:
 

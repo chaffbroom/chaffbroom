@@ -1,6 +1,6 @@
 # Chaffbroom on Bitbucket Pipelines
 
-Chaffbroom Winnow and Chaffbroom Tollbook run as Bitbucket Pipelines steps (Bitbucket Cloud):
+Chaffbroom Winnow and Chaffbroom Tollbook run as Bitbucket Pipelines steps (Bitbucket Cloud; Bitbucket Data Center is coming soon):
 [`bitbucket-pipelines.yml`](bitbucket-pipelines.yml) here has the three steps, as YAML anchors,
 and the pipelines that use them. Each step runs the npm package `chaffbroom` with `npx`, pinned
 to the release the file comes from. Nothing calls a server of ours; the steps use your own token.

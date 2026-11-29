@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       # Pinned to the commit of a release, so a moved tag cannot change what runs. @v0
       # instead takes every 0.x release as it comes out.
-      - uses: chaffbroom/winnow@91e8f3bd6eb66c44f32976523f36273909887696 # v0.4.1
+      - uses: chaffbroom/winnow@5551b21b485e8d6b2cc584a2f99cf670d237567e # v0.4.2
         with:
           mode: ${{ inputs.mode || env.WINNOW_MODE }}
           yes: ${{ (inputs.mode || env.WINNOW_MODE) == 'apply' }}

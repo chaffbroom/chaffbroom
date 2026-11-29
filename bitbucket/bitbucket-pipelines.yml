@@ -26,7 +26,7 @@ definitions:
         script:
           - set -- pr --comment --out tollbook.md
           - if [ -n "$TOLLBOOK_BUDGET" ]; then set -- "$@" --budget "$TOLLBOOK_BUDGET"; fi
-          - ${CHAFFBROOM:-npx --yes chaffbroom@0.4.1} tollbook "$@"
+          - ${CHAFFBROOM:-npx --yes chaffbroom@0.4.2} tollbook "$@"
         artifacts:
           - tollbook.md
     # The weekly summary: in the log and as the artifact tollbook-weekly.md (an issue too when
@@ -37,7 +37,7 @@ definitions:
         clone:
           depth: 1
         script:
-          - ${CHAFFBROOM:-npx --yes chaffbroom@0.4.1} tollbook weekly --days 7 --top 5 --issue --out tollbook-weekly.md
+          - ${CHAFFBROOM:-npx --yes chaffbroom@0.4.2} tollbook weekly --days 7 --top 5 --issue --out tollbook-weekly.md
         artifacts:
           - tollbook-weekly.md
     # Chaffbroom Winnow: plan lists what it would delete and deletes nothing. Set the repository
@@ -49,7 +49,7 @@ definitions:
           depth: 1
         script:
           - if [ "$WINNOW_MODE" = "apply" ]; then set -- apply --yes; else set -- plan; fi
-          - ${CHAFFBROOM:-npx --yes chaffbroom@0.4.1} winnow "$@" --max-deletes 50
+          - ${CHAFFBROOM:-npx --yes chaffbroom@0.4.2} winnow "$@" --max-deletes 50
 
 pipelines:
   pull-requests:

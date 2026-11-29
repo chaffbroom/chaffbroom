@@ -107,7 +107,7 @@ org deletes everything at once.
 
 - Hosted origin and sign-in for the report page (an email code and a passkey), and whether the
   report is email-only at first.
-- Billing: the Enterprise subscription (set up by hand after a call, invoiced through Polar);
+- Billing: the Enterprise subscription (set up by hand after a call, invoiced monthly by agreement);
   what happens when it lapses (stop accepting pushes; keep data for 30 days).
 - Whether one org key per org is enough or keys should be per repo (revocation granularity).
   Built as one live key per org; a revoked key keeps its row.

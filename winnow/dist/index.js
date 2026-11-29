@@ -7391,8 +7391,8 @@ var BRAND = {
   sourceActionRef: "chaffbroom/chaffbroom/winnow@v0",
   /** Default config file name, at the repository root. */
   configFile: ".winnow.yml",
-  version: "0.5.0",
-  userAgent: "chaffbroom-winnow/0.5.0 (+https://github.com/chaffbroom/chaffbroom/tree/main/winnow#readme)"
+  version: "0.5.1",
+  userAgent: "chaffbroom-winnow/0.5.1 (+https://github.com/chaffbroom/chaffbroom/tree/main/winnow#readme)"
 };
 
 // src/config.ts

@@ -46,7 +46,7 @@ jobs:
           persist-credentials: false
       # Pinned to the commit of a release, so a moved tag cannot change what runs. @v0
       # instead takes every 0.x release as it comes out.
-      - uses: chaffbroom/winnow@58b7023f748c41544ba4c979b13e2dedc6de8eac # v0.5.0
+      - uses: chaffbroom/winnow@f698fa4e4eb27733c7ddf239275b1afc0158b14a # v0.5.1
         with:
           mode: ${{ inputs.mode || env.WINNOW_MODE }}
           yes: ${{ (inputs.mode || env.WINNOW_MODE) == 'apply' }}

@@ -104,5 +104,5 @@ jobs:
           if npm view "chaffbroom@$VERSION" version >/dev/null 2>&1; then
             echo "chaffbroom@$VERSION is on npm already (the first version is published by hand, RELEASING.md); nothing to publish"
           else
-            npm publish "pkg/$TARBALL" --provenance --access public
+            npm publish "./pkg/$TARBALL" --provenance --access public   # ./: npm reads a bare a/b as a GitHub repository
           fi

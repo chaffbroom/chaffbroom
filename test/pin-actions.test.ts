@@ -102,7 +102,31 @@ describe('release.yml', () => {
     expect(publish.needs).toBe('build');
     expect(runs(publish)).not.toMatch(/actions\/checkout|npm ci|npm run|npm install (?!-g --ignore-scripts npm@)/);
     expect(runs(publish)).toMatch(/sha256sum -c/);
-    expect(runs(publish)).toMatch(/npm publish "pkg\/\$TARBALL" --provenance/);
+    expect(runs(publish)).toMatch(/npm publish "\.\/pkg\/\$TARBALL" --provenance/);
     for (const job of [build, publish]) for (const s of job.steps) if (s.uses) expect(s.uses).toMatch(/@[0-9a-f]{40}$/);
+  });
+});
+
+// npm reads a bare `a/b` argument as a GitHub repository (`github:a/b`), not a file: the 0.5.0
+// publish job ran `git ls-remote ssh://git@github.com/pkg/<tarball>.git` and failed. Every
+// path an npm command takes in a workflow, template or step must start with ./, ../ or /.
+describe('npm path arguments in workflows', () => {
+  const files = execFileSync('git', ['ls-files', '*.yml', '*.yaml'], { cwd: ROOT, encoding: 'utf8' }).split('\n').filter(Boolean);
+
+  it('never a bare a/b (it would be fetched from GitHub)', () => {
+    const bad: string[] = [];
+    for (const f of files) {
+      for (const [i, line] of readFileSync(join(ROOT, f), 'utf8').split('\n').entries()) {
+        const m = /\bnpm (?:publish|install|i|add|exec|pack)\b(.*)$/.exec(line.replace(/#.*$/, ''));
+        if (!m) continue;
+        for (const raw of m[1]!.trim().split(/\s+/)) {
+          const a = raw.replace(/^["']|["']$/g, '');
+          const prev = m[1]!.trim().split(/\s+/)[m[1]!.trim().split(/\s+/).indexOf(raw) - 1];
+          if (!a || a.startsWith('-') || a.startsWith('@') || a.includes('://') || /^--/.test(prev ?? '')) continue;
+          if (a.includes('/') && !/^(\.{1,2}\/|\/)/.test(a)) bad.push(`${f}:${i + 1}: ${a}`);
+        }
+      }
+    }
+    expect(bad).toEqual([]);
   });
 });

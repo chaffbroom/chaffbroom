@@ -24,14 +24,14 @@ Rules:
   chaffbroom@sivakoza.ai. Do not try to set those up.
 
 Steps:
-1. Use the npm package chaffbroom: `npx chaffbroom@0.5.0 ...`. It is one bundled file with no
+1. Use the npm package chaffbroom: `npx chaffbroom@0.5.1 ...`. It is one bundled file with no
    dependencies and needs Node 20+; npx fetches it on first use (add --yes after npx if the
    shell cannot answer npx's question).
 2. Tollbook: run
-   npx chaffbroom@0.5.0 tollbook weekly --repo <owner/name> --days 7 --top 5 --format json
+   npx chaffbroom@0.5.1 tollbook weekly --repo <owner/name> --days 7 --top 5 --format json
    with GITHUB_TOKEN from `gh auth token` (it needs actions: read). Sum up the total cost,
    the top workflows and the rerun waste. Money is in micro-dollars, at list price.
-3. Run npx chaffbroom@0.5.0 init --dry-run and show me what it would write: .winnow.yml with the
+3. Run npx chaffbroom@0.5.1 init --dry-run and show me what it would write: .winnow.yml with the
    preview providers it found, and the workflows (Winnow starts in plan mode). If it found
    the wrong providers, run it again with --provider <id>. After my yes, run the same
    command with --yes instead of --dry-run, and show me the `gh api` and
@@ -41,7 +41,7 @@ Steps:
    branch.
 4. If init found no preview provider, Winnow is skipped: say so and stop here. Otherwise,
    once I have filled in the ids in .winnow.yml, run
-   npx chaffbroom@0.5.0 winnow plan --format json
+   npx chaffbroom@0.5.1 winnow plan --format json
    and report what would be deleted, and which providers were skipped for a missing token.
 ```
 

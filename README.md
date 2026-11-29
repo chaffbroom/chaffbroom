@@ -68,8 +68,9 @@ own rate limits; none of the providers listed charges for them.
 
 - **Free & source available:** all of the code, source available under FSL-1.1-ALv2:
   Winnow, Tollbook, the CLIs, the npm package and the libraries, with no key and no plan gate.
-- **Enterprise:** the hosted parts, plus support. Today that is support. The hosted org-wide
-  Tollbook report is Enterprise and not available yet ([design note](tollbook/docs/org-report.md)).
+- **Enterprise:** the hosted parts, plus support. Today that is support and an org key for the
+  hosted org-wide Tollbook report: keys are issued; the org report itself is not available yet
+  ([design note](tollbook/docs/org-report.md)), and nothing in the free tools reads the key.
   Monthly subscription, priced per organization.
   Contact: chaffbroom@sivakoza.ai
 

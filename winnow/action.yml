@@ -13,41 +13,58 @@ inputs:
     description: "Must be 'true' for apply to delete anything"
     default: "false"
   config:
-    description: Path to the config file
+    description: "Path to the config file"
     default: .winnow.yml
   pr:
-    description: Only resources mapped to this PR number (use on pull_request closed)
+    description: "Only resources mapped to this PR number (use on pull_request closed)"
     default: ""
   providers:
-    description: Comma-separated provider ids to limit the sweep to
+    description: "Comma-separated provider ids to limit the sweep to"
     default: ""
   format:
-    description: Log output format (text, markdown, json). The job summary is always markdown.
+    description: "Log output format (text, markdown, json). The job summary is always markdown."
     default: text
   max-deletes:
-    description: Stop after this many deletions
+    description: "Stop after this many deletions"
     default: ""
   fail-on-orphans:
-    description: In plan mode, fail the step when deletable orphans exist
+    description: "In plan mode, fail the step when deletable orphans exist"
     default: "false"
   reap-open:
     description: "Let the TTL delete previews of PRs that are still open (default false: TTL never touches an open PR's preview)"
     default: "false"
   github-token:
-    description: Token used to read PR state
+    description: "Token used to read PR state"
     default: ${{ github.token }}
-  neon-api-key: { description: Neon API key, default: "" }
-  supabase-access-token: { description: Supabase Management API token, default: "" }
-  vercel-token: { description: Vercel token, default: "" }
-  fly-api-token: { description: Fly.io API token, default: "" }
-  railway-token: { description: Railway token, default: "" }
-  cloudflare-api-token: { description: Cloudflare API token, default: "" }
+  neon-api-key:
+    description: "Neon API key"
+    default: ""
+  supabase-access-token:
+    description: "Supabase Management API token"
+    default: ""
+  vercel-token:
+    description: "Vercel token"
+    default: ""
+  fly-api-token:
+    description: "Fly.io API token"
+    default: ""
+  railway-token:
+    description: "Railway token"
+    default: ""
+  cloudflare-api-token:
+    description: "Cloudflare API token"
+    default: ""
 outputs:
-  orphans: { description: Number of orphaned resources found }
-  to-delete: { description: Number marked for deletion }
-  deleted: { description: Number deleted (apply) }
-  failed: { description: Number of failed deletions (apply) }
-  provider-errors: { description: Number of providers that were skipped (missing token) or failed to list }
+  orphans:
+    description: "Number of orphaned resources found"
+  to-delete:
+    description: "Number marked for deletion"
+  deleted:
+    description: "Number deleted (apply)"
+  failed:
+    description: "Number of failed deletions (apply)"
+  provider-errors:
+    description: "Number of providers that were skipped (missing token) or failed to list"
 runs:
   using: node24
   main: dist/index.js

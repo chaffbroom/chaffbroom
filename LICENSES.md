@@ -24,11 +24,12 @@ agreement, not part of this code.
 | Package | Licence | Where |
 | --- | --- | --- |
 | [`yaml`](https://github.com/eemeli/yaml) | ISC | inlined into `winnow/dist/*.js`, `tollbook/dist/*.js` and `cli/dist/chaffbroom.js` (the npm package carries its notice in `THIRD-PARTY-LICENSES.md`) |
+| [SchemaStore `github-action.json`](https://github.com/SchemaStore/schemastore) | Apache-2.0 | vendored as `scripts/schemas/github-action.json` (GitHub's action metadata schema, used only by the action.yml check in `scripts/check-action-yml.mjs`; not shipped) |
 
 `winnow/src/markdown.ts`, `tollbook/src/markdown.ts` and `tollbook/src/sticky.ts` are copied
 from Mainfast (same rights holder).
 
-Build and test tools (TypeScript, esbuild, Vitest, @types/node) are dev-only and are not
+Build and test tools (TypeScript, esbuild, Vitest, Ajv, @types/node) are dev-only and are not
 shipped. The example, `init` and release workflows reference `actions/checkout` and
 `actions/setup-node` (MIT, GitHub) by pinned commit; they are not vendored.
 

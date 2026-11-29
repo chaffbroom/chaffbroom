@@ -12,7 +12,8 @@ coding agent:
   gate and the per-repo weekly summary, with no key and no plan gate. They run on your runner
   with your token and send nothing anywhere.
 - **Enterprise:** support, and later a hosted **org-wide** weekly report across repositories.
-  That report is not available yet. Nothing in this tool calls it or needs a key. Monthly
+  Org keys for it are issued; the report itself is not available yet. Nothing in this tool
+  calls it or needs a key. Monthly
   subscription, priced per organization. Contact: chaffbroom@sivakoza.ai
 - Design note for the org report, including exactly what would leave the customer (aggregate
   counts and costs per repo/workflow; never logs): [`docs/org-report.md`](docs/org-report.md).

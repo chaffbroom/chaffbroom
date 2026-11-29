@@ -10,7 +10,7 @@ inputs:
     description: "pr (default), weekly, or billing"
     default: pr
   pr:
-    description: PR number (default from the event payload)
+    description: "PR number (default from the event payload)"
     default: ""
   comment:
     description: "pr mode: create/update the sticky comment"
@@ -37,20 +37,25 @@ inputs:
     description: "billing mode: organization"
     default: ""
   config:
-    description: Config file path
+    description: "Config file path"
     default: .tollbook.yml
   prices:
-    description: Alternative price table JSON
+    description: "Alternative price table JSON"
     default: ""
   github-token:
-    description: Token (actions:read; pull-requests:write to comment; issues:write for --issue)
+    description: "Token (actions:read; pull-requests:write to comment; issues:write for --issue)"
     default: ${{ github.token }}
 outputs:
-  cost-usd: { description: Total cost in USD }
-  waste-usd: { description: Rerun + cancelled cost in USD (pr), rerun waste (weekly) }
-  net-usd: { description: "Estimated net cost in USD (only with net: true and a readable billing report)" }
-  over-budget: { description: "true when the PR is over budget" }
-  issue-url: { description: URL of the weekly issue, when created }
+  cost-usd:
+    description: "Total cost in USD"
+  waste-usd:
+    description: "Rerun + cancelled cost in USD (pr), rerun waste (weekly)"
+  net-usd:
+    description: "Estimated net cost in USD (only with net: true and a readable billing report)"
+  over-budget:
+    description: "true when the PR is over budget"
+  issue-url:
+    description: "URL of the weekly issue, when created"
 runs:
   using: node24
   main: dist/index.js

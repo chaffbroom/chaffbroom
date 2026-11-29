@@ -1,6 +1,6 @@
 {
   "name": "@chaffbroom/tollbook",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "private": true,
   "description": "Chaffbroom Tollbook: GitHub Actions cost per PR (reruns and cancelled runs included) as a sticky comment, a weekly summary and a budget gate.",
   "type": "module",

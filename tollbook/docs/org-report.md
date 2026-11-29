@@ -1,8 +1,13 @@
-# Org-wide weekly report (design note: ENTERPRISE, NOT BUILT)
+# Org-wide weekly report (design note: ENTERPRISE, PARTLY BUILT)
 
-Status: design only, **not available yet**. Plan: **Enterprise** (a monthly subscription,
-priced per organization, by agreement; the subscription issues the license key the hosted side
-checks). Needs a hosted side, which does not exist.
+Status: keys are issued; the org report itself is **not available yet**. Plan: **Enterprise**
+(a monthly subscription, priced per organization, by agreement; the subscription comes with the
+org key the hosted side checks).
+
+Built so far (29 Nov 2026): the `org` table below (with `revoked_at` and `note`), org keys issued
+by hand, and a hosted check of a key, `GET /v1/key` with `Authorization: Bearer <key>` (200 with
+the org, else 401). A key is a prefix and 256 random bits; only its SHA-256 is stored. Not built:
+the ingest, the other tables, the report, and anything in Tollbook that sends or reads the key.
 Contact: chaffbroom@sivakoza.ai
 
 Everything else in Chaffbroom Tollbook (the PR comment, the budget gate
@@ -75,7 +80,7 @@ this table appears; the job summary prints the exact JSON that was sent.
 ## Data model (hosted side)
 
 ```
-org          (id, github_login, key_hash, created_at)
+org          (id, github_login, key_hash, created_at, revoked_at, note)   -- built; one live key per org
 repo         (id, org_id, name_or_hash, is_public)
 week_report  (repo_id, week, received_at, tool_version, price_retrieved,
               runs, minutes, list_micros, rerun_micros, cancelled_micros, failed_micros,
@@ -105,4 +110,5 @@ org deletes everything at once.
 - Billing: the Enterprise subscription (set up by hand after a call, invoiced through Polar);
   what happens when it lapses (stop accepting pushes; keep data for 30 days).
 - Whether one org key per org is enough or keys should be per repo (revocation granularity).
+  Built as one live key per org; a revoked key keeps its row.
 - Rate limits on the ingest endpoint (one push per repo per week is the expected load).

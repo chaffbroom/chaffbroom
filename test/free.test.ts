@@ -6,6 +6,7 @@ import { mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
 
 const ROOT = join(import.meta.dirname, '..');
 
@@ -53,7 +54,9 @@ describe('free really is free', () => {
   it('the action inputs ask only for GitHub and provider tokens', () => {
     for (const p of ['winnow', 'tollbook']) {
       const yml = readFileSync(join(ROOT, p, 'action.yml'), 'utf8');
-      expect(yml, p).not.toMatch(/license|enterprise|report-key|api-key:(?!.*neon)/i);
+      expect(yml, p).not.toMatch(/license|enterprise|report-key/i);
+      const inputs = Object.keys((parse(yml) as { inputs?: Record<string, unknown> }).inputs ?? {});
+      expect(inputs.filter((k) => /api-key$/.test(k) && k !== 'neon-api-key'), p).toEqual([]);
     }
   });
 

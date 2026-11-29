@@ -1,0 +1,56 @@
+# Name, description and author are generated from the suite brand.json (npm run brand:sync).
+name: "Chaffbroom Tollbook"
+description: "GitHub Actions cost per PR (reruns and cancelled runs included) as a sticky comment, a weekly summary and a budget gate."
+author: "Chaffbroom authors"
+branding:
+  icon: dollar-sign
+  color: gray-dark
+inputs:
+  mode:
+    description: "pr (default), weekly, or billing"
+    default: pr
+  pr:
+    description: PR number (default from the event payload)
+    default: ""
+  comment:
+    description: "pr mode: create/update the sticky comment"
+    default: "true"
+  budget:
+    description: "pr mode: fail when the PR costs more than this many USD (list price)"
+    default: ""
+  comment-author:
+    description: "pr mode: login the comment is posted as, when the token is not GITHUB_TOKEN (e.g. my-app[bot]). Only a comment by this login that starts with the marker is updated."
+    default: ""
+  net:
+    description: "pr/weekly mode: also estimate the net cost after included minutes from the billing usage report (needs an org owner / billing manager token; GITHUB_TOKEN cannot)"
+    default: "false"
+  days:
+    description: "weekly mode: window in days"
+    default: "7"
+  top:
+    description: "weekly mode: how many workflows to list"
+    default: "5"
+  issue:
+    description: "weekly mode: open an issue with the summary"
+    default: "false"
+  org:
+    description: "billing mode: organization"
+    default: ""
+  config:
+    description: Config file path
+    default: .tollbook.yml
+  prices:
+    description: Alternative price table JSON
+    default: ""
+  github-token:
+    description: Token (actions:read; pull-requests:write to comment; issues:write for --issue)
+    default: ${{ github.token }}
+outputs:
+  cost-usd: { description: Total cost in USD }
+  waste-usd: { description: Rerun + cancelled cost in USD (pr), rerun waste (weekly) }
+  net-usd: { description: "Estimated net cost in USD (only with net: true and a readable billing report)" }
+  over-budget: { description: "true when the PR is over budget" }
+  issue-url: { description: URL of the weekly issue, when created }
+runs:
+  using: node24
+  main: dist/index.js

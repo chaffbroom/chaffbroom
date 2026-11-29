@@ -58,7 +58,7 @@ version's tag in each Action repo.
    `package.json`, then:
 
    ```sh
-   npm run brand:sync && npm install && npm run all
+   npm run brand:sync && npm install && npm run build && npm run all
    ```
 
    Commit, including the rebuilt `dist/` bundles. `actionPin` still names the last release.
@@ -70,7 +70,7 @@ version's tag in each Action repo.
 
    ```sh
    node scripts/pin-actions.mjs          # reads v<version> in each Action repo with git ls-remote
-   npm run brand:sync && npm run all     # init's templates and the npm bundle now pin those commits
+   npm run brand:sync && npm run build && npm run all   # init's templates and the npm bundle now pin those commits
    node scripts/pin-actions.mjs --check
    ```
 4. **Publish this repository's tree** (the maintainers' publishing tools; dry run first).

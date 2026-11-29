@@ -22,7 +22,7 @@ export const BRAND = {
   sourceActionRef: "chaffbroom/chaffbroom/winnow@v0",
   /** Default config file name, at the repository root. */
   configFile: ".winnow.yml",
-  version: "0.3.3",
-  userAgent: "chaffbroom-winnow/0.3.3 (+https://github.com/chaffbroom/chaffbroom/tree/main/winnow#readme)",
+  version: "0.3.4",
+  userAgent: "chaffbroom-winnow/0.3.4 (+https://github.com/chaffbroom/chaffbroom/tree/main/winnow#readme)",
 } as const;
 // END GENERATED BRAND

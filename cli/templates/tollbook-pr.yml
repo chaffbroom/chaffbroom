@@ -29,6 +29,6 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       # Pinned to the commit of a release, so a moved tag cannot change what runs. @v0
       # instead takes every 0.x release as it comes out.
-      - uses: chaffbroom/tollbook@b4c3a0abdcffb03fdf6777365f9b4e9ca6ca9924 # v0.3.2
+      - uses: chaffbroom/tollbook@36af109a5ea5af1ef846170153682c32e86372d9 # v0.3.3
         with:
           mode: pr

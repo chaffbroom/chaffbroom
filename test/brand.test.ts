@@ -149,3 +149,23 @@ describe('brand.json is the one brand source', () => {
     expect(text).not.toMatch(/\$\d/);
   });
 });
+
+// GitHub Marketplace refuses an action whose description is 125 characters or more, or that
+// lacks a name or branding (icon and color). Check the generated action.yml and its source.
+describe('every action.yml passes the Marketplace metadata rules', () => {
+  it.each(['winnow', 'tollbook'] as const)('%s/action.yml: name, description under 125 characters, icon and color', (dir) => {
+    const action = parse(readFileSync(join(ROOT, dir, 'action.yml'), 'utf8')) as {
+      name?: unknown;
+      description?: unknown;
+      branding?: { icon?: unknown; color?: unknown };
+    };
+    expect(typeof action.name === 'string' && action.name.trim().length > 0, 'name').toBe(true);
+    expect(typeof action.description, 'description').toBe('string');
+    const description = (action.description as string).trim();
+    expect(description.length, 'description').toBeGreaterThan(0);
+    expect(description.length, `description is ${description.length} characters: ${description}`).toBeLessThan(125);
+    expect(brand.products[dir].description.length, 'brand.json description').toBeLessThan(125);
+    expect(action.branding?.icon, 'branding.icon').toMatch(/^[a-z0-9-]+$/);
+    expect(action.branding?.color, 'branding.color').toMatch(/^(white|black|yellow|blue|green|orange|red|purple|gray-dark)$/);
+  });
+});

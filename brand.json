@@ -18,15 +18,15 @@
       "productName": "Chaffbroom Winnow",
       "npmName": "@chaffbroom/winnow",
       "cliName": "winnow",
-      "version": "0.3.2",
+      "version": "0.3.3",
       "description": "Find and delete orphaned preview environments (Neon, Supabase, Vercel, Fly.io, Railway, Cloudflare) by PR state and age.",
       "license": "FSL-1.1-ALv2",
       "actionRepo": "chaffbroom/winnow",
       "actionRef": "chaffbroom/winnow@v0",
       "sourceActionRef": "chaffbroom/chaffbroom/winnow@v0",
       "actionPin": {
-        "version": "0.3.2",
-        "commit": "76ac2825f14cc3083bd99a73e1a92abdaf2eff84"
+        "version": "0.3.3",
+        "commit": "63b95faf7192f2588eb72772e5c82e0408b64edb"
       },
       "configFile": ".winnow.yml"
     },
@@ -35,15 +35,15 @@
       "productName": "Chaffbroom Tollbook",
       "npmName": "@chaffbroom/tollbook",
       "cliName": "tollbook",
-      "version": "0.3.2",
-      "description": "GitHub Actions cost per PR (reruns and cancelled runs included) as a sticky comment, a weekly summary, and an optional budget gate.",
+      "version": "0.3.3",
+      "description": "GitHub Actions cost per PR (reruns and cancelled runs included) as a sticky comment, a weekly summary and a budget gate.",
       "license": "FSL-1.1-ALv2",
       "actionRepo": "chaffbroom/tollbook",
       "actionRef": "chaffbroom/tollbook@v0",
       "sourceActionRef": "chaffbroom/chaffbroom/tollbook@v0",
       "actionPin": {
-        "version": "0.3.2",
-        "commit": "b4c3a0abdcffb03fdf6777365f9b4e9ca6ca9924"
+        "version": "0.3.3",
+        "commit": "36af109a5ea5af1ef846170153682c32e86372d9"
       },
       "configFile": ".tollbook.yml",
       "commentMarker": "<!-- chaffbroom-tollbook:sticky -->",
@@ -54,7 +54,7 @@
     "dir": "cli",
     "npmName": "chaffbroom",
     "binName": "chaffbroom",
-    "version": "0.3.2",
+    "version": "0.3.3",
     "description": "Delete orphaned preview environments (Chaffbroom Winnow) and see what GitHub Actions costs per pull request (Chaffbroom Tollbook). init writes the GitHub workflows.",
     "license": "FSL-1.1-ALv2"
   }

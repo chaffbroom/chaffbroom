@@ -1,6 +1,6 @@
 # Name, description and author are generated from the suite brand.json (npm run brand:sync).
 name: "Chaffbroom Tollbook"
-description: "GitHub Actions cost per PR (reruns and cancelled runs included) as a sticky comment, a weekly summary, and an optional budget gate."
+description: "GitHub Actions cost per PR (reruns and cancelled runs included) as a sticky comment, a weekly summary and a budget gate."
 author: "Chaffbroom authors"
 branding:
   icon: dollar-sign
